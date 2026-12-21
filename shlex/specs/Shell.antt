@@ -1,0 +1,58 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a shell sees of a text: which characters stand where they can mean something to it. The laws use this to say
+-- that quoting is safe. It follows 2.2 of the POSIX Shell Command Language, and doesn't mention how words are quoted.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌||◌
+from std.List use List, [], ◌∷◌
+
+pub data Place : Type 0 where
+  outside : Place -- not in quotes
+  after_backslash : Place
+  in_single : Place
+  in_double : Place
+  double_backslash : Place -- between double quotes, after a backslash
+
+-- What keeps its meaning between double quotes: `$` and a backtick, and in an interactive shell `!` and `^`.
+abbrev pub lives_in_double : ℕ → Bool
+lives_in_double c = eqb c 36 || eqb c 96 || eqb c 33 || eqb c 94
+
+-- The characters of a text that aren't quoted, without the quotes and backslashes that do the quoting. Between double
+-- quotes, those that keep their meaning count as not quoted.
+abbrev pub exposed : Place → List ℕ → List ℕ
+exposed _ [] = []
+exposed outside (c ∷ rest) =
+    cond (eqb c 39) (exposed in_single rest) (
+      cond (eqb c 34) (exposed in_double rest) (
+        cond (eqb c 92) (exposed after_backslash rest) (c ∷ exposed outside rest)))
+exposed after_backslash (_ ∷ rest) = exposed outside rest
+exposed in_single (c ∷ rest) = cond (eqb c 39) (exposed outside rest) (exposed in_single rest)
+exposed in_double (c ∷ rest) =
+    cond (eqb c 34) (exposed outside rest) (
+      cond (eqb c 92) (exposed double_backslash rest) (
+        cond (lives_in_double c) (c ∷ exposed in_double rest) (exposed in_double rest)))
+exposed double_backslash (_ ∷ rest) = exposed in_double rest
+
+-- "The application shall quote the following characters if they are to represent themselves":
+-- | & ; < > ( ) $ ` \ " ' space tab newline
+abbrev pub always_special : ℕ → Bool
+always_special c =
+    eqb c 124 || eqb c 38 || eqb c 59 || eqb c 60 || eqb c 62 || eqb c 40 || eqb c 41 || eqb c 36 || eqb c 96
+    || eqb c 92 || eqb c 34 || eqb c 39 || eqb c 32 || eqb c 9 || eqb c 10
+
+-- "and the following might need to be quoted under certain circumstances": * ? [ ] ^ - ! # ~ = % { , }
+-- Here are all of these but `]` and `-`, which the crate doesn't quote. A shell gives those a meaning only after a `[`.
+abbrev pub sometimes_special : ℕ → Bool
+sometimes_special c =
+    eqb c 42 || eqb c 63 || eqb c 91 || eqb c 94 || eqb c 33 || eqb c 35 || eqb c 126 || eqb c 61 || eqb c 37
+    || eqb c 123 || eqb c 44 || eqb c 125
+
+-- The control characters, among them nul and the carriage return, and every byte that isn't ASCII
+abbrev pub is_unusual : ℕ → Bool
+is_unusual c = ltb c 32 || leb 127 c
+
+abbrev pub is_special : ℕ → Bool
+is_special c = always_special c || sometimes_special c || is_unusual c

@@ -1,0 +1,184 @@
+// Copyright 2026 The shlex-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The same for texts that are any bytes.
+
+use crate::{QuoteError, quote, reading};
+use std::borrow::{Cow, CowSlice};
+use std::iter::IntoIterator;
+
+/// An iterator over the words of a text. Contracts speak of its `specs.view`: what is left of the text, and the two
+/// public fields.
+#[derive(Drop)]
+pub struct Shlex<'a> {
+    /// The number of newlines read so far, plus one.
+    pub line_no: usize,
+    /// Set if the text ends within quotes or after a backslash. The iterator then ends before the word with the error,
+    /// so look at this after the last word.
+    pub had_error: bool,
+    rest: &'a [u8],
+    ghost has_room: { line_no + length rest.now < 2 ^ 64 },
+}
+
+impl<'a> Shlex<'a> {
+    pub fn new(in_bytes: &'a [u8]) -> Shlex<'a>
+        ensures { specs.view result ≡ specs.start in_bytes.now }
+    {
+        Shlex { line_no: 1, had_error: false, rest: in_bytes }
+    }
+}
+
+impl Iterator for Shlex<'_> {
+    type Item = Vec<u8>;
+
+    ghost next_gives = { specs.iter.Lifted specs.Gives };
+    ghost remaining = { specs.gives_left };
+
+    fn next(&mut self) -> Option<Vec<u8>> {
+        let text = self.rest;
+        let from = reading::skip(text);
+        if from == text.len() {
+            self.pass(from);
+            return None;
+        }
+        match reading::word(text, from) {
+            Some((word, end)) => {
+                self.pass(end);
+                Some(word)
+            }
+            None => {
+                self.pass(text.len());
+                self.had_error = true;
+                None
+            }
+        }
+    }
+}
+
+impl Shlex<'_> {
+    /// Goes on by so many bytes, and counts the newlines in them.
+    #[inline]
+    fn pass(&mut self, count: usize)
+        requires { count ≤ length self.old.rest.now }
+        ensures {
+            (self.new.rest.now ≡ drop count self.old.rest.now) × (self.new.had_error ≡ self.old.had_error)
+            × specs.Counted (specs.view self.old) (specs.view self.new)
+        }
+    {
+        let (front, rest) = self.rest.split_at(count);
+        let lines = reading::newlines(front);
+        *self = Shlex { line_no: self.line_no + lines, had_error: self.had_error, rest };
+    }
+}
+
+/// All words at once, or `None` if the text is in error.
+pub fn split(in_bytes: &[u8]) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ specs.split in_bytes.now }
+{
+    let mut words = Vec::new();
+    let mut shl = Shlex::new(in_bytes);
+    'words: while let Some(word) = shl.next() {
+        words.push(word);
+    }
+    if shl.had_error { None } else { Some(words) }
+}
+
+/// Quotes words, with a choice about nul bytes. A contract sees a `Quoter` as whether it allows them.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct Quoter {
+    pub(crate) allow_nul: bool,
+}
+
+impl Quoter {
+    /// One that doesn't allow nul bytes.
+    #[inline]
+    pub fn new() -> Quoter
+        ensures { result.allow_nul ≡ false }
+    {
+        Quoter { allow_nul: false }
+    }
+
+    /// Whether words may have nul bytes. No quoting makes a shell read one back.
+    #[inline]
+    pub fn allow_nul(mut self, allow: bool) -> Quoter
+        ensures { result.allow_nul ≡ allow }
+    {
+        self.allow_nul = allow;
+        self
+    }
+
+    /// The word, so written that a shell reads it as one word. It borrows if no quotes are needed, or if the word is
+    /// empty.
+    pub fn quote<'a>(&self, in_bytes: &'a [u8]) -> Result<CowSlice<'a, u8>, QuoteError>
+        ensures { specs.IsQuoted self.now.allow_nul in_bytes.now result }
+    {
+        if in_bytes.is_empty() {
+            return Ok(Cow::Borrowed(b"''"));
+        }
+        if quote::is_bare(in_bytes) {
+            return Ok(Cow::Borrowed(in_bytes));
+        }
+        if !self.allow_nul && quote::has_nul(in_bytes) {
+            return Err(QuoteError::Nul);
+        }
+        let mut text: Vec<u8> = Vec::with_capacity(in_bytes.len() + 2);
+        quote::add(&mut text, in_bytes);
+        Ok(Cow::Owned(text))
+    }
+
+    /// The quoted words with a space between them.
+    #[partial]
+    #[never_panics]
+    pub fn join<'a, I>(&self, words: I) -> Result<Vec<u8>, QuoteError>
+    where
+        I: IntoIterator<Item = &'a [u8]>,
+        I::IntoIter: Drop,
+        ensures {
+            (first : I-IntoIter) × I-IntoIterator.into_iter_gives words first
+            × specs.Joins I-IntoIter-Iterator.next_gives self.now.allow_nul first result
+        }
+        total_if {
+            I-IntoIterator.into_iter-total_if this-call words
+            × ((first : I-IntoIter) → I-IntoIterator.into_iter_gives words first
+              → specs.ending.RunsOut I-IntoIter-Iterator.remaining (I-IntoIter-Iterator.next-total_if this-call) first)
+            × ((it : I-IntoIter) → I-IntoIter-Drop.drop-total_if this-call it)
+        }
+    {
+        let mut words = words.into_iter();
+        let mut text: Vec<u8> = Vec::new();
+        let mut is_first = true;
+        while let Some(word) = words.next() {
+            quote::add_next(&mut text, word, self.allow_nul, is_first)?;
+            is_first = false;
+        }
+        Ok(text)
+    }
+}
+
+/// The quoted words with a space between them, or an error if one has a nul byte.
+#[partial]
+#[never_panics]
+pub fn try_join<'a, I>(words: I) -> Result<Vec<u8>, QuoteError>
+where
+    I: IntoIterator<Item = &'a [u8]>,
+    I::IntoIter: Drop,
+    ensures {
+        (first : I-IntoIter) × I-IntoIterator.into_iter_gives words first
+        × specs.Joins I-IntoIter-Iterator.next_gives false first result
+    }
+    total_if {
+        I-IntoIterator.into_iter-total_if this-call words
+        × ((first : I-IntoIter) → I-IntoIterator.into_iter_gives words first
+          → specs.ending.RunsOut I-IntoIter-Iterator.remaining (I-IntoIter-Iterator.next-total_if this-call) first)
+        × ((it : I-IntoIter) → I-IntoIter-Drop.drop-total_if this-call it)
+    }
+{
+    Quoter::new().join(words)
+}
+
+/// The word, so written that a shell reads it as one word, or an error if it has a nul byte.
+pub fn try_quote(in_bytes: &[u8]) -> Result<CowSlice<'_, u8>, QuoteError>
+    ensures { specs.IsQuoted false in_bytes.now result }
+{
+    Quoter::new().quote(in_bytes)
+}

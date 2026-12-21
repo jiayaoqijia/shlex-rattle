@@ -1,0 +1,223 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the iterators give at a time, and what the private functions promise.
+
+from Prim.Native.Nat use bit_and, suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Iterator use Drains, Lifted, Steps, YieldsThen
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
+from Rattle.shlex.specs.Quoting use Styles, all_bare, from_here, has_nul, is_bare, joined, quoted, wrap
+from Rattle.shlex.specs.Splitting use State, ends, is_blank, next, split
+from Rattle.shlex.types use bytes-Shlex
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Every byte is such a one.
+abbrev pub Each : (ℕ → Type 0) → List ℕ → Type 0
+Each _ [] = Unit {0}
+Each Is (x ∷ rest) = Is x × Each Is rest
+
+-- Every one of the words is such a one.
+abbrev pub EachWord : (List ℕ → Type 0) → List (List ℕ) → Type 0
+EachWord _ [] = Unit {0}
+EachWord Is (word ∷ rest) = Is word × EachWord Is rest
+
+-- How many bytes come before the first one that stops.
+abbrev pub run : (stops : ℕ → Bool) → List ℕ → ℕ
+run _ [] = 0
+run stops (byte ∷ rest) = cond (stops byte) 0 (suc (run stops rest))
+
+abbrev pub newlines : List ℕ → ℕ
+newlines [] = 0
+newlines (c ∷ rest) = cond (eqb c 10) (suc (newlines rest)) (newlines rest)
+
+-- A byte that can't be written without quotes
+abbrev pub needs_quotes : ℕ → Bool
+needs_quotes c = not (is_bare c)
+
+-- A byte that does more in an unquoted word than stand for itself
+abbrev pub is_meaning : ℕ → Bool
+is_meaning c = is_blank c || eqb c 39 || eqb c 34 || eqb c 92
+
+abbrev pub is_either : (a b : ℕ) → ℕ → Bool
+is_either a b c = eqb c a || eqb c b
+
+-- ---- One word at a time
+
+-- The next word and the text after it, or no more words, or an error
+pub data Found : Type 0 where
+  one_word : List ℕ → (rest : List ℕ) → Found
+  nothing : Found
+  broken : Found
+
+abbrev pub found_at_end : State → Found
+found_at_end State.between = nothing
+found_at_end State.comment = nothing
+found_at_end (State.plain it) = one_word it []
+found_at_end _ = broken
+
+abbrev pub or_later : Option (List ℕ) → (rest : List ℕ) → Found → Found
+or_later (some it) rest _ = one_word it rest
+or_later none _ later = later
+
+abbrev pub found : State → List ℕ → Found
+found state [] = found_at_end state
+found state (c ∷ rest) = or_later (ends state c) rest (found (next state c) rest)
+
+abbrev pub StartsWord : List ℕ → Type 0
+StartsWord [] = ⊥
+StartsWord (c ∷ _) = (is_blank c ≡ false) × (eqb c 35 ≡ false)
+
+-- The word, and the place in the text after it
+abbrev pub IsWord : (text : List ℕ) → Found → Option (List ℕ × ℕ) → Type 0
+IsWord text it none = it ≡ broken
+IsWord text it (some (one, i)) = (it ≡ one_word one (drop i text)) × (i ≤ length text)
+
+-- Quotes end before this place, and the word has become `new`. Or the text ends within them.
+abbrev pub Closes : (text : List ℕ) → Found → (new : List ℕ) → Option ℕ → Type 0
+Closes text it new none = it ≡ broken
+Closes text it new (some i) = (it ≡ found (State.plain new) (drop i text)) × (i ≤ length text)
+
+-- What the public fields and the private one of an iterator are.
+pub record View : Type 0 where
+  pub rest : List ℕ
+  pub line_no : ℕ
+  pub had_error : Bool
+
+abbrev pub view : bytes-Shlex → View
+view it = record { rest = it.rest.now; line_no = it.line_no; had_error = it.had_error }
+
+-- A new iterator
+abbrev pub start : (text : List ℕ) → View
+start text = record { rest = text; line_no = 1; had_error = false }
+
+-- The newlines that were read are counted.
+abbrev pub Counted : View → View → Type 0
+Counted before after = after.line_no + newlines after.rest ≡ before.line_no + newlines before.rest
+
+abbrev pub Moves : Found → (before : View) → Option (List ℕ) → (after : View) → Type 0
+Moves (one_word it rest) before got after =
+    (got ≡ some it) × (after.rest ≡ rest) × (after.had_error ≡ before.had_error) × Counted before after
+Moves nothing before got after =
+    (got ≡ none) × (after.rest ≡ []) × (after.had_error ≡ before.had_error) × Counted before after
+Moves broken before got after =
+    (got ≡ none) × (after.rest ≡ []) × (after.had_error ≡ true) × Counted before after
+
+abbrev pub YieldsWord : Steps {0} View (List ℕ)
+YieldsWord before got after = Moves (found State.between before.rest) before got after
+
+-- The same for a `bytes::Shlex`
+abbrev pub Gives : Steps {0} bytes-Shlex (List ℕ)
+Gives before got after = YieldsWord (view before) got (view after)
+
+-- ---- One piece at a time
+
+-- The styles as the bits of a number
+abbrev pub styles : ℕ → Styles
+styles n = record {
+  bare = not (eqb (bit_and n 1) 0);
+  single = not (eqb (bit_and n 2) 0);
+  double = not (eqb (bit_and n 4) 0);
+}
+
+-- The part of a word from one place to another
+abbrev pub part : (word : List ℕ) (from to : ℕ) → List ℕ
+part word from to = take (to - from) (drop from word)
+
+abbrev pub EndsPiece : (word : List ℕ) (from to n : ℕ) → Type 0
+EndsPiece word from to n =
+    from_here (drop from word) ≡ wrap (styles n) (part word from to) ++ from_here (drop to word)
+
+-- ---- Joining
+
+-- A result with all the words if none has a nul byte or that is allowed, and otherwise an error
+abbrev pub is_fine : (allow_nul : Bool) → List ℕ → Bool
+is_fine allow_nul word = allow_nul || not (has_nul word)
+
+abbrev pub AreFine : (allow_nul : Bool) → List (List ℕ) → Type 0
+AreFine allow_nul = EachWord (λ word. is_fine allow_nul word ≡ true)
+
+-- What the items of an iterator hold
+abbrev pub texts : List (RefValue (List ℕ)) → List (List ℕ)
+texts = map (λ it. it.now)
+
+-- What `join` gives for an iterator: the text for all of its items, or an error at an item with a nul byte
+abbrev pub Joins {ℓ} : {S E : Type 0} → Steps {ℓ} S (RefValue (List ℕ)) → (allow_nul : Bool) → (first : S)
+    → Result (List ℕ) E → Type ℓ
+Joins gives allow_nul first (Ok text) =
+    (items : List (RefValue (List ℕ)))
+    × Drains gives first items
+    × AreFine allow_nul (texts items)
+    × (text ≡ joined (texts items))
+Joins gives allow_nul first (Err _) =
+    (items : List (RefValue (List ℕ))) × (last : RefValue (List ℕ)) × (after : _)
+    × YieldsThen gives first items (some last) after
+    × (is_fine allow_nul last.now ≡ false)
+
+-- ---- Results that may borrow
+
+-- Such a `Cow` has these contents, and borrows them or owns them as `borrows` says.
+abbrev pub IsCow : (borrows : Bool) (contents : List ℕ) → Cow (RefValue (List ℕ)) (List ℕ) → Type 0
+IsCow borrows contents (Cow.Borrowed it) = (borrows ≡ true) × (it.now ≡ contents)
+IsCow borrows contents (Cow.Owned it) = (borrows ≡ false) × (it ≡ contents)
+
+-- What `quote` gives
+abbrev pub IsQuoted : {E : Type 0} → (allow_nul : Bool) (word : List ℕ)
+    → Result (Cow (RefValue (List ℕ)) (List ℕ)) E → Type 0
+IsQuoted allow_nul word (Ok text) =
+    (is_fine allow_nul word ≡ true) × IsCow (all_bare word) (quoted word) text
+IsQuoted allow_nul word (Err _) = is_fine allow_nul word ≡ false
+
+-- ---- How long the iterators go on
+
+shortens : (state : State) (text : List ℕ) (one rest : List ℕ) → found state text ≡ one_word one rest
+    → length rest ≤ length text
+shortens State.between [] _ _ is = absurd (cc only is)
+shortens State.comment [] _ _ is = absurd (cc only is)
+shortens (State.plain it) [] one rest is = grind_qf only is
+shortens (State.escaped _) [] _ _ is = absurd (cc only is)
+shortens (State.single _) [] _ _ is = absurd (cc only is)
+shortens (State.double _) [] _ _ is = absurd (cc only is)
+shortens (State.double_escaped _) [] _ _ is = absurd (cc only is)
+shortens state (c ∷ text) one rest is =
+    go (ends state c) (shortens (next state c) text one rest) is
+  where
+    go : (it : Option (List ℕ)) → (found (next state c) text ≡ one_word one rest → length rest ≤ length text)
+        → or_later it text (found (next state c) text) ≡ one_word one rest
+        → length rest ≤ suc (length text)
+    go none short later = omega (short later)
+    go (some it) _ here = grind_qf only here
+
+pub word-shortens : (text one rest : List ℕ) → found State.between text ≡ one_word one rest → length rest < length text
+word-shortens [] _ _ is = absurd (cc only is)
+word-shortens (c ∷ text) one rest is =
+    omega (shortens (next State.between c) text one rest is)
+
+pub fewer_left : (before : View) (got : List ℕ) (after : View) → YieldsWord before (some got) after
+    → length after.rest < length before.rest
+fewer_left before got after step = go (found State.between before.rest) refl step
+  where
+    go : (it : Found) → found State.between before.rest ≡ it → Moves it before (some got) after
+        → length after.rest < length before.rest
+    go (one_word one rest) is step = omega (word-shortens before.rest one rest is, ap length step.1)
+    go nothing is step = absurd (cc only step.0)
+    go broken is step = absurd (cc only step.0)
+
+abbrev pub words_left {ℓ} : Remaining (Lifted {ℓ} YieldsWord)
+words_left = record {
+  at_most = λ it. length it.rest;
+  shrinks = λ before got after step _. fewer_left before got after step.lower;
+}
+
+abbrev pub gives_left {ℓ} : Remaining (Lifted {ℓ} Gives)
+gives_left = record {
+  at_most = λ it. length it.rest.now;
+  shrinks = λ before got after step _. fewer_left (view before) got (view after) step.lower;
+}

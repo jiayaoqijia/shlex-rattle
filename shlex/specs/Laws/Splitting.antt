@@ -1,0 +1,176 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the next word relates to all words, and how several bytes are read at once.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsThen
+from Rattle.shlex.specs.Splitting use
+    Reading, State, at_end, ends, in_double, is_blank, next, put_first, read, split, unquoted
+from Rattle.shlex.specs.Steps use
+    Counted, Each, Found, Moves, StartsWord, View, broken, found, is_either, is_meaning, newlines, nothing, one_word,
+    YieldsWord, or_later
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One word and all words
+
+abbrev pub read_of : Found → Reading
+read_of (one_word one rest) = put_first (some one) (read State.between rest)
+read_of nothing = record { words = []; is_broken = false }
+read_of broken = record { words = []; is_broken = true }
+
+done : (state : State) (c : ℕ) (one : List ℕ) → ends state c ≡ some one → next state c ≡ State.between
+done State.between c one is = absurd (cc only is)
+done State.comment c one is = absurd (cc only is)
+done (State.plain it) c one is = go (is_blank c) is
+  where
+    go : (b : Bool) → cond b (some it) none ≡ some one → cond b State.between (unquoted it c) ≡ State.between
+    go true _ = refl
+    go false clash = absurd (cc only clash)
+done (State.escaped _) c one is = absurd (cc only is)
+done (State.single _) c one is = absurd (cc only is)
+done (State.double _) c one is = absurd (cc only is)
+done (State.double_escaped _) c one is = absurd (cc only is)
+
+pub read-found : (state : State) (text : List ℕ) → read state text ≡ read_of (found state text)
+read-found State.between [] = refl
+read-found State.comment [] = refl
+read-found (State.plain _) [] = refl
+read-found (State.escaped _) [] = refl
+read-found (State.single _) [] = refl
+read-found (State.double _) [] = refl
+read-found (State.double_escaped _) [] = refl
+read-found state (c ∷ rest) = go (ends state c) refl (read-found (next state c) rest)
+  where
+    go : (it : Option (List ℕ)) → ends state c ≡ it → read (next state c) rest ≡ read_of (found (next state c) rest)
+        → put_first it (read (next state c) rest) ≡ read_of (or_later it rest (found (next state c) rest))
+    go none _ later = later
+    go (some one) is _ = ap (λ s. put_first (some one) (read s rest)) (done state c one is)
+
+-- ---- Several bytes at once
+
+-- A byte that ends no word only changes the state.
+pub goes_on : (state after : State) (c : ℕ) (rest : List ℕ) → ends state c ≡ none → next state c ≡ after
+    → found state (c ∷ rest) ≡ found after rest
+goes_on state after c rest ends_none is =
+    (λ j. or_later (ends_none j) rest (found (is j) rest))
+
+ordinary : (one : List ℕ) (c : ℕ) → is_meaning c ≡ false
+    → (ends (State.plain one) c ≡ none) × (next (State.plain one) c ≡ State.plain (one ++ [ c ]))
+ordinary one c is = (grind_qf only is, grind_qf only is)
+
+pub plain_run : (one run rest : List ℕ) → Each (λ c. is_meaning c ≡ false) run
+    → found (State.plain one) (run ++ rest) ≡ found (State.plain (one ++ run)) rest
+plain_run one [] rest _ = ap (λ it. found (State.plain it) rest) (sym (append-nil one))
+plain_run one (c ∷ run) rest (here, others) =
+    let it = ordinary one c here in
+      goes_on (State.plain one) (State.plain (one ++ [ c ])) c (run ++ rest) it.0 it.1
+      ∙ plain_run (one ++ [ c ]) run rest others
+      ∙ ap (λ it. found (State.plain it) rest) (append_assoc one [ c ] run)
+
+pub single_run : (one run rest : List ℕ) → Each (λ c. eqb c 39 ≡ false) run
+    → found (State.single one) (run ++ rest) ≡ found (State.single (one ++ run)) rest
+single_run one [] rest _ = ap (λ it. found (State.single it) rest) (sym (append-nil one))
+single_run one (c ∷ run) rest (here, others) =
+    ap (λ b. found (cond b (State.plain one) (State.single (one ++ [ c ]))) (run ++ rest)) here
+    ∙ single_run (one ++ [ c ]) run rest others
+    ∙ ap (λ it. found (State.single it) rest) (append_assoc one [ c ] run)
+
+pub double_byte : (one : List ℕ) (c : ℕ) (rest : List ℕ) → is_either 34 92 c ≡ false
+    → found (State.double one) (c ∷ rest) ≡ found (State.double (one ++ [ c ])) rest
+double_byte one c rest is =
+    goes_on (State.double one) (State.double (one ++ [ c ])) c rest refl (grind_qf only is)
+
+pub double_run : (one run rest : List ℕ) → Each (λ c. is_either 34 92 c ≡ false) run
+    → found (State.double one) (run ++ rest) ≡ found (State.double (one ++ run)) rest
+double_run one [] rest _ = ap (λ it. found (State.double it) rest) (sym (append-nil one))
+double_run one (c ∷ run) rest (here, others) =
+    double_byte one c (run ++ rest) here
+    ∙ double_run (one ++ [ c ]) run rest others
+    ∙ ap (λ it. found (State.double it) rest) (append_assoc one [ c ] run)
+
+-- A word starts with its first byte.
+pub begins : (text : List ℕ) → StartsWord text → found State.between text ≡ found (State.plain []) text
+begins [] none_is = absurd none_is
+begins (c ∷ rest) (no_blank, no_comment) =
+    (λ j. found (cond (no_blank j) State.between (cond (no_comment j) State.comment (unquoted [] c))) rest)
+    ∙ sym (λ j. or_later (cond (no_blank j) (some []) none) rest
+      (found (cond (no_blank j) State.between (unquoted [] c)) rest))
+
+-- ---- One word after the other
+
+pub one_more : (before after : View) (one : List ℕ) → Moves (found State.between before.rest) before (some one) after
+    → (read State.between before.rest ≡ put_first (some one) (read State.between after.rest))
+      × (after.had_error ≡ before.had_error)
+      × Counted before after
+one_more before after one step = go (found State.between before.rest) refl step
+  where
+    go : (it : Found) → found State.between before.rest ≡ it → Moves it before (some one) after
+        → (read State.between before.rest ≡ put_first (some one) (read State.between after.rest))
+          × (after.had_error ≡ before.had_error)
+          × Counted before after
+    go (one_word this rest) is (got, left, same, lines) =
+        (read-found State.between before.rest ∙ ap read_of is
+          ∙ (λ j. put_first (sym got j) (read State.between (sym left j))),
+          same,
+          lines)
+    go nothing _ (got, _, _, _) = absurd (cc only got)
+    go broken _ (got, _, _, _) = absurd (cc only got)
+
+pub no_more : (before after : View) → Moves (found State.between before.rest) before none after
+    → (read State.between before.rest
+        ≡ record { words = []; is_broken = (read State.between before.rest).is_broken })
+      × (after.had_error ≡ (before.had_error || (read State.between before.rest).is_broken))
+      × (after.line_no ≡ before.line_no + newlines before.rest)
+no_more before after step = go (found State.between before.rest) refl step
+  where
+    all_counted : after.rest ≡ [] → Counted before after → after.line_no ≡ before.line_no + newlines before.rest
+    all_counted none_left lines = omega only (ap newlines none_left, lines)
+    or_false : (b : Bool) → b ≡ (b || false)
+    or_false true = refl
+    or_false false = refl
+    or_true : (b : Bool) → true ≡ (b || true)
+    or_true true = refl
+    or_true false = refl
+    go : (it : Found) → found State.between before.rest ≡ it → Moves it before none after
+        → (read State.between before.rest
+            ≡ record { words = []; is_broken = (read State.between before.rest).is_broken })
+          × (after.had_error ≡ (before.had_error || (read State.between before.rest).is_broken))
+          × (after.line_no ≡ before.line_no + newlines before.rest)
+    go (one_word _ _) _ (got, _, _, _) = absurd (cc only got)
+    go nothing is (_, left, same, lines) =
+        let all : read State.between before.rest ≡ record { words = []; is_broken = false } =
+          read-found State.between before.rest ∙ ap read_of is in
+          (all ∙ (λ j. record { words = []; is_broken = (sym all j).is_broken }),
+          same ∙ or_false before.had_error ∙ (λ j. before.had_error || (sym all j).is_broken),
+          all_counted left lines)
+    go broken is (_, left, error, lines) =
+        let all : read State.between before.rest ≡ record { words = []; is_broken = true } =
+          read-found State.between before.rest ∙ ap read_of is in
+          (all ∙ (λ j. record { words = []; is_broken = (sym all j).is_broken }),
+          error ∙ or_true before.had_error ∙ (λ j. before.had_error || (sym all j).is_broken),
+          all_counted left lines)
+
+-- ---- An iterator to its end
+
+-- `line_no` and `had_error` are what they are after the `None`.
+pub all_given {ℓ} : (before : View) (words : List (List ℕ)) (last : View)
+    → YieldsThen (Lifted {ℓ} YieldsWord) before words none last
+    → ((read State.between before.rest).words ≡ words)
+      × (last.had_error ≡ (before.had_error || (read State.between before.rest).is_broken))
+      × (last.line_no ≡ before.line_no + newlines before.rest)
+all_given before [] last (next, same, step) =
+    let is : before ≡ next = same.lower in
+    let ended = no_more before last (subst (λ it. YieldsWord it none last) (sym is) step.lower) in
+      (ap (λ it. it.words) ended.0, ended.1, ended.2)
+all_given before (word ∷ words) last (next, (second, step, others), ends) =
+    let one = one_more before second word step.lower in
+    let rest = all_given second words last (next, others, ends) in
+      (ap (λ it. it.words) one.0 ∙ ap (λ it. word ∷ it) rest.0,
+      rest.1 ∙ (λ j. one.1 j || (sym one.0 j).is_broken),
+      omega only (rest.2, one.2))

@@ -1,0 +1,147 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Quoted text shows a shell no special character.
+
+from Prim.Native.Nat use ℕ
+from Rattle.shlex.specs.Laws.Quoting use Able, able_first, able_more
+from Rattle.shlex.specs.Quoting use
+    Styles, allowed, allowed_first, both, escape, escape_all, has_any, is_bare, joined, pieces, quoted, wrap
+from Rattle.shlex.specs.Shell use Place, exposed, is_special
+from Rattle.shlex.specs.Steps use Each
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- This text ends outside of quotes, whatever comes after it, and shows only such characters.
+abbrev pub Shows : (Is : ℕ → Type 0) → List ℕ → Type 0
+Shows Is text =
+    (seen : List ℕ) × Each Is seen
+    × ((tail : List ℕ) → exposed Place.outside (text ++ tail) ≡ seen ++ exposed Place.outside tail)
+
+abbrev pub Harmless : ℕ → Type 0
+Harmless c = is_special c ≡ false
+
+each_append : (Is : ℕ → Type 0) (front back : List ℕ) → Each Is front → Each Is back → Each Is (front ++ back)
+each_append Is [] back _ all = all
+each_append Is (c ∷ front) back (here, others) all = (here, each_append Is front back others all)
+
+pub both_show : (Is : ℕ → Type 0) (front back : List ℕ) → Shows Is front → Shows Is back → Shows Is (front ++ back)
+both_show Is front back (seen, all, is) (seen', all', is') =
+    (seen ++ seen',
+      each_append Is seen seen' all all',
+      λ tail.
+        ap (exposed Place.outside) (append_assoc front back tail)
+        ∙ is (back ++ tail)
+        ∙ ap (λ it. seen ++ it) (is' tail)
+        ∙ sym (append_assoc seen seen' (exposed Place.outside tail)))
+
+bare_is : (c : ℕ) → is_bare c ≡ true → is_special c ≡ false
+bare_is c is = grind only is
+
+all_harmless : (piece : List ℕ) → Each (λ c. is_bare c ≡ true) piece → Each Harmless piece
+all_harmless [] _ = tt
+all_harmless (c ∷ piece) (here, others) = (bare_is c here, all_harmless piece others)
+
+bare_shows : (piece tail : List ℕ) → Each (λ c. is_bare c ≡ true) piece
+    → exposed Place.outside (piece ++ tail) ≡ piece ++ exposed Place.outside tail
+bare_shows [] tail _ = refl
+bare_shows (c ∷ piece) tail (here, others) =
+    let one : eqb c 39 ≡ false = grind only here in
+    let two : eqb c 34 ≡ false = grind only here in
+    let three : eqb c 92 ≡ false = grind only here in
+      (λ j. cond (one j) (exposed Place.in_single (piece ++ tail))
+        (cond (two j) (exposed Place.in_double (piece ++ tail))
+          (cond (three j) (exposed Place.after_backslash (piece ++ tail)) (c ∷ exposed Place.outside (piece ++ tail)))))
+      ∙ ap (λ it. c ∷ it) (bare_shows piece tail others)
+
+single_hides : (piece tail : List ℕ) → Each (λ c. eqb c 39 ≡ false) piece
+    → exposed Place.in_single (piece ++ 39 ∷ tail) ≡ exposed Place.outside tail
+single_hides [] tail _ = refl
+single_hides (c ∷ piece) tail (here, others) =
+    ap (λ b. cond b (exposed Place.outside (piece ++ 39 ∷ tail)) (exposed Place.in_single (piece ++ 39 ∷ tail))) here
+    ∙ single_hides piece tail others
+
+double_hides : (piece tail : List ℕ) → Each (λ c. (eqb c 33 || eqb c 94) ≡ false) piece
+    → exposed Place.in_double (escape_all piece ++ 34 ∷ tail) ≡ exposed Place.outside tail
+double_hides [] tail _ = refl
+double_hides (c ∷ piece) tail (here, others) =
+    go (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) refl ∙ double_hides piece tail others
+  where
+    go : (b : Bool) → (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) ≡ b
+        → exposed Place.in_double ((cond b [ 92, c ] [ c ] ++ escape_all piece) ++ 34 ∷ tail)
+          ≡ exposed Place.in_double (escape_all piece ++ 34 ∷ tail)
+    go true _ = refl
+    go false is = grind_qf only (is, here)
+
+piece_shows : (s : Styles) (piece : List ℕ) → Able s piece → Shows Harmless (wrap s piece)
+piece_shows s piece (bare, single, double, has) = go s.bare s.single s.double bare single double has
+  where
+    go : (b q d : Bool)
+        → (b ≡ true → Each (λ c. is_bare c ≡ true) piece)
+        → (q ≡ true → Each (λ c. eqb c 39 ≡ false) piece)
+        → (d ≡ true → Each (λ c. (eqb c 33 || eqb c 94) ≡ false) piece)
+        → (b || q || d) ≡ true
+        → Shows Harmless
+            (cond b piece (cond q ([ 39 ] ++ piece ++ [ 39 ]) ([ 34 ] ++ escape_all piece ++ [ 34 ])))
+    go true _ _ bare _ _ _ = (piece, all_harmless piece (bare refl), λ tail. bare_shows piece tail (bare refl))
+    go false true _ _ single _ _ =
+        ([], tt, λ tail.
+          ap (exposed Place.in_single) (append_assoc piece [ 39 ] tail) ∙ single_hides piece tail (single refl))
+    go false false true _ _ double _ =
+        ([], tt, λ tail.
+          ap (exposed Place.in_double) (append_assoc (escape_all piece) [ 34 ] tail)
+          ∙ double_hides piece tail (double refl))
+    go false false false _ _ _ clash = absurd (cc only clash)
+
+pieces_show : (s : Styles) (piece rest : List ℕ) → Able s piece → Shows Harmless (pieces s piece rest)
+pieces_show s piece [] able = piece_shows s piece able
+pieces_show s piece (c ∷ rest) able =
+    go (has_any (both s (allowed c))) refl (pieces_show (both s (allowed c)) (piece ++ [ c ]) rest)
+      (pieces_show (allowed_first c) [ c ] rest (able_first c))
+  where
+    go : (b : Bool) → has_any (both s (allowed c)) ≡ b
+        → (Able (both s (allowed c)) (piece ++ [ c ])
+          → Shows Harmless (pieces (both s (allowed c)) (piece ++ [ c ]) rest))
+        → Shows Harmless (pieces (allowed_first c) [ c ] rest)
+        → Shows Harmless
+            (cond b (pieces (both s (allowed c)) (piece ++ [ c ]) rest)
+              (wrap s piece ++ pieces (allowed_first c) [ c ] rest))
+    go true some_left same _ = same (able_more s piece c able some_left)
+    go false _ _ other =
+        both_show Harmless (wrap s piece) (pieces (allowed_first c) [ c ] rest) (piece_shows s piece able) other
+
+pub word_shows : (word : List ℕ) → Shows Harmless (quoted word)
+word_shows [] = ([], tt, λ _. refl)
+word_shows (c ∷ rest) = pieces_show (allowed_first c) [ c ] rest (able_first c)
+
+-- ---- Several words
+
+-- Among several words, the spaces between them are the only special characters.
+abbrev pub IsSpaceOrHarmless : ℕ → Type 0
+IsSpaceOrHarmless c = (c ≡ 32) ⊎ (is_special c ≡ false)
+
+weaker : (seen : List ℕ) → Each Harmless seen → Each IsSpaceOrHarmless seen
+weaker [] _ = tt
+weaker (c ∷ seen) (here, others) = (inr here, weaker seen others)
+
+pub joined_show : (words : List (List ℕ)) → Shows IsSpaceOrHarmless (joined words)
+joined_show [] = ([], tt, λ _. refl)
+joined_show (word ∷ []) = let it = word_shows word in (it.0, weaker it.0 it.1, it.2)
+joined_show (word ∷ other ∷ words) =
+    let it = word_shows word in
+      both_show IsSpaceOrHarmless (quoted word) ([ 32 ] ++ joined (other ∷ words)) (it.0, weaker it.0 it.1, it.2)
+        (both_show IsSpaceOrHarmless [ 32 ] (joined (other ∷ words)) ([ 32 ], (inl refl, tt), λ _. refl)
+          (joined_show (other ∷ words)))
+
+pub exposed_quoted : (word tail : List ℕ)
+    → (seen : List ℕ) × Each Harmless seen
+      × (exposed Place.outside (quoted word ++ tail) ≡ seen ++ exposed Place.outside tail)
+exposed_quoted word tail = let it = word_shows word in (it.0, it.1, it.2 tail)
+
+pub exposed_joined : (words : List (List ℕ)) (tail : List ℕ)
+    → (seen : List ℕ) × Each IsSpaceOrHarmless seen
+      × (exposed Place.outside (joined words ++ tail) ≡ seen ++ exposed Place.outside tail)
+exposed_joined words tail = let it = joined_show words in (it.0, it.1, it.2 tail)

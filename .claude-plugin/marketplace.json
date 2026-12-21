@@ -1,0 +1,15 @@
+{
+  "name": "shlex-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use shlex-rattle, proved splitting and quoting of shell words for Rattle: the exact words of a command line, and quoted text that gives the same words back.",
+  "plugins": [
+    {
+      "name": "shlex-rattle",
+      "source": "./",
+      "description": "Use shlex-rattle, proved splitting and quoting of shell words for Rattle: the exact words of a command line, and quoted text that gives the same words back."
+    }
+  ]
+}

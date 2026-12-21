@@ -1,0 +1,122 @@
+// Copyright 2026 The shlex-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writing a word so that a shell reads it back.
+
+use crate::QuoteError;
+use crate::scan::{self, Is, Quotable};
+
+/// The styles for each byte: 1 as it is, 2 between single quotes, 4 between double quotes.
+const STYLES: [u8; 256] = [
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 2, 6, 6, 2, 6, 6, 4, 6, 6, 6, 7, 6, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 4, 7, 0, 7,
+    2, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+];
+
+/// Whether no byte needs quotes.
+#[inline]
+pub(crate) fn is_bare(word: &[u8]) -> bool
+    ensures { result ≡ specs.all_bare word.now }
+{
+    scan::run(Quotable, word, 0) == word.len()
+}
+
+#[inline]
+pub(crate) fn has_nul(word: &[u8]) -> bool
+    ensures { result ≡ specs.has_nul word.now }
+{
+    scan::run(Is::<0>, word, 0) != word.len()
+}
+
+/// Where the piece that starts at a place ends, and the styles that can write it.
+#[inline]
+fn piece(word: &[u8], from: usize) -> (usize, u8)
+    requires { from < length word.now }
+    ensures ends { specs.EndsPiece word.now from result.0 result.1 }
+    ensures fits { (from < result.0) × (result.0 ≤ length word.now) }
+{
+    let mut styles = if word[from] == b'^' { 2 } else { STYLES[word[from] as usize] };
+    let mut i = from + 1;
+    'bytes: while i < word.len() {
+        let left = styles & STYLES[word[i] as usize];
+        if left == 0 {
+            break;
+        }
+        styles = left;
+        i += 1;
+    }
+    (i, styles)
+}
+
+/// Adds the quoted word to a text.
+pub(crate) fn add(text: &mut Vec<u8>, word: &[u8])
+    ensures { text.new ≡ text.old ++ specs.quoted word.now }
+{
+    if word.is_empty() {
+        text.extend_from_slice(b"''");
+        return;
+    }
+    let mut i = 0;
+    'pieces: while i < word.len() {
+        let (stop, styles) = piece(word, i);
+        add_piece(text, &word[i..stop], styles);
+        i = stop;
+    }
+}
+
+#[inline]
+fn add_piece(text: &mut Vec<u8>, piece: &[u8], styles: u8)
+    ensures { text.new ≡ text.old ++ specs.wrap (specs.styles styles) piece.now }
+{
+    if styles & 1 != 0 {
+        text.extend_from_slice(piece);
+    } else if styles & 2 != 0 {
+        text.push(b'\'');
+        text.extend_from_slice(piece);
+        text.push(b'\'');
+    } else {
+        text.push(b'"');
+        for &c in piece {
+            if c == b'$' || c == b'`' || c == b'"' || c == b'\\' {
+                text.push(b'\\');
+            }
+            text.push(c);
+        }
+        text.push(b'"');
+    }
+}
+
+/// Adds a space unless it's the first word, and the quoted word.
+#[inline]
+pub(crate) fn add_next(text: &mut Vec<u8>, word: &[u8], allow_nul: bool, is_first: bool) -> Result<(), QuoteError>
+    ensures {
+        elim result [
+          | Ok _ ↦
+            (specs.is_fine allow_nul word.now ≡ true)
+            × (text.new ≡ text.old ++ (cond is_first [] [ 32 ] ++ specs.quoted word.now))
+          | Err _ ↦ specs.is_fine allow_nul word.now ≡ false
+        ]
+    }
+{
+    if !allow_nul && has_nul(word) {
+        return Err(QuoteError::Nul);
+    }
+    if !is_first {
+        text.push(b' ');
+    }
+    add(text, word);
+    Ok(())
+}

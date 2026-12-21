@@ -1,0 +1,89 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a word is quoted, as the Rust crate `shlex` does it.
+--
+-- A word is cut into pieces, and each is written in one style: as it is, between single quotes or between double
+-- quotes. A piece is as long as some style can write all of it.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Letters, digits and `+`, `-`, `.`, `/`, `:`, `@`, `]`, `_`
+abbrev pub is_bare : ℕ → Bool
+is_bare c =
+    (leb 48 c && leb c 57) || (leb 65 c && leb c 90) || (leb 97 c && leb c 122)
+    || eqb c 43 || (leb 45 c && leb c 47) || eqb c 58 || eqb c 64 || eqb c 93 || eqb c 95
+
+pub record Styles : Type 0 where
+  pub bare : Bool
+  pub single : Bool
+  pub double : Bool
+
+-- The styles for a character. `'`, `\` and `^` don't go between single quotes, and `$`, a backtick, `!` and `^` don't
+-- go between double quotes.
+abbrev pub allowed : ℕ → Styles
+allowed c = record {
+  bare = is_bare c;
+  single = not (eqb c 39 || eqb c 92 || eqb c 94);
+  double = not (eqb c 36 || eqb c 96 || eqb c 33 || eqb c 94);
+}
+
+-- The same for the first character of a piece. There a `^` may come after the single quote.
+abbrev pub allowed_first : ℕ → Styles
+allowed_first c = cond (eqb c 94) (record { bare = false; single = true; double = false }) (allowed c)
+
+abbrev pub both : Styles → Styles → Styles
+both a b = record { bare = a.bare && b.bare; single = a.single && b.single; double = a.double && b.double }
+
+abbrev pub has_any : Styles → Bool
+has_any s = s.bare || s.single || s.double
+
+-- Between double quotes, a backslash comes before `$`, a backtick, `"` and `\`.
+abbrev pub escape : ℕ → List ℕ
+escape c = cond (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) [ 92, c ] [ c ]
+
+abbrev pub escape_all : List ℕ → List ℕ
+escape_all [] = []
+escape_all (c ∷ rest) = escape c ++ escape_all rest
+
+-- A piece in the first style that is left
+abbrev pub wrap : Styles → List ℕ → List ℕ
+wrap s piece =
+    cond s.bare piece (cond s.single ([ 39 ] ++ piece ++ [ 39 ]) ([ 34 ] ++ escape_all piece ++ [ 34 ]))
+
+-- `s` are the styles that can write the piece so far. A character that has none of them starts a new piece.
+abbrev pub pieces : (s : Styles) (piece : List ℕ) → List ℕ → List ℕ
+pieces s piece [] = wrap s piece
+pieces s piece (c ∷ rest) =
+    cond (has_any (both s (allowed c))) (pieces (both s (allowed c)) (piece ++ [ c ]) rest)
+      (wrap s piece ++ pieces (allowed_first c) [ c ] rest)
+
+-- What is left of a word, from the start of a piece on
+abbrev pub from_here : List ℕ → List ℕ
+from_here [] = []
+from_here (c ∷ rest) = pieces (allowed_first c) [ c ] rest
+
+-- What `try_quote` gives. The empty word is `''`.
+abbrev pub quoted : (word : List ℕ) → List ℕ
+quoted [] = [ 39, 39 ]
+quoted (c ∷ rest) = from_here (c ∷ rest)
+
+-- What `try_join` gives: the quoted words with a space between them
+abbrev pub joined : (words : List (List ℕ)) → List ℕ
+joined [] = []
+joined (word ∷ []) = quoted word
+joined (word ∷ other ∷ words) = quoted word ++ 32 ∷ joined (other ∷ words)
+
+-- ---- When there is a result
+
+abbrev pub has_nul : List ℕ → Bool
+has_nul [] = false
+has_nul (c ∷ rest) = eqb c 0 || has_nul rest
+
+-- Whether a word can be written without quotes
+abbrev pub all_bare : List ℕ → Bool
+all_bare [] = true
+all_bare (c ∷ rest) = is_bare c && all_bare rest

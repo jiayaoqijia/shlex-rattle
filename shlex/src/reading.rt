@@ -1,0 +1,123 @@
+// Copyright 2026 The shlex-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Finding the next word of a text.
+
+use crate::scan::{self, Either, Is, Meaning};
+
+/// The place of the next word's first byte, or the end if there is no more word.
+pub(crate) fn skip(text: &[u8]) -> usize
+    ensures same { specs.found specs.between text.now ≡ specs.found specs.between (drop result text.now) }
+    ensures fits { result ≤ length text.now }
+    ensures starts { result < length text.now → specs.StartsWord (drop result text.now) }
+{
+    let mut i = 0;
+    'blanks: while i < text.len() {
+        match text[i] {
+            b' ' | b'\t' | b'\n' => i += 1,
+            // The newline that ends a comment is a blank.
+            b'#' => i = scan::run(Is::<b'\n'>, text, i + 1),
+            _ => break,
+        }
+    }
+    i
+}
+
+/// The word that starts at a place, and the place after it, or `None` if the text ends within it.
+pub(crate) fn word(text: &[u8], from: usize) -> Option<(Vec<u8>, usize)>
+    requires { from ≤ length text.now }
+    ensures { specs.IsWord text.now (specs.found (specs.plain []) (drop from text.now)) result }
+{
+    let mut word: Vec<u8> = Vec::new();
+    let mut i = from;
+    'parts: loop {
+        let stop = scan::run(Meaning, text, i);
+        word.extend_from_slice(&text[i..stop]);
+        i = stop;
+        if i == text.len() {
+            return Some((word, i));
+        }
+        let c = text[i];
+        i += 1;
+        if c == b'\'' {
+            i = single(text, i, &mut word)?;
+        } else if c == b'"' {
+            i = double(text, i, &mut word)?;
+        } else if c == b'\\' {
+            if i == text.len() {
+                return None;
+            }
+            if text[i] != b'\n' {
+                word.push(text[i]);
+            }
+            i += 1;
+        } else {
+            return Some((word, i));
+        }
+    }
+}
+
+/// Adds what is between single quotes, from the place after the first one on. The result is the place after the second.
+#[inline]
+fn single(text: &[u8], from: usize, word: &mut Vec<u8>) -> Option<usize>
+    requires { from ≤ length text.now }
+    ensures closes { specs.Closes text.now (specs.found (specs.single word.old) (drop from text.now)) word.new result }
+    ensures goes_on { (end : ℕ) → result ≡ Some end → from ≤ end }
+{
+    let stop = scan::run(Is::<b'\''>, text, from);
+    if stop == text.len() {
+        return None;
+    }
+    word.extend_from_slice(&text[from..stop]);
+    Some(stop + 1)
+}
+
+/// The same for double quotes.
+#[inline]
+fn double(text: &[u8], from: usize, word: &mut Vec<u8>) -> Option<usize>
+    requires { from ≤ length text.now }
+    ensures closes { specs.Closes text.now (specs.found (specs.double word.old) (drop from text.now)) word.new result }
+    ensures goes_on { (end : ℕ) → result ≡ Some end → from ≤ end }
+{
+    let mut i = from;
+    'parts: loop {
+        let stop = scan::run(Either::<b'"', b'\\'>, text, i);
+        word.extend_from_slice(&text[i..stop]);
+        i = stop;
+        if i == text.len() {
+            return None;
+        }
+        if text[i] == b'"' {
+            return Some(i + 1);
+        }
+        i += 1;
+        if i == text.len() {
+            return None;
+        }
+        match text[i] {
+            b'\n' => {}
+            b'$' | b'`' | b'"' | b'\\' => word.push(text[i]),
+            _ => {
+                word.push(b'\\');
+                word.push(text[i]);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// How many newlines there are.
+pub(crate) fn newlines(text: &[u8]) -> usize
+    ensures { result ≡ specs.newlines text.now }
+{
+    let mut count = 0;
+    let mut i = 0;
+    'lines: loop {
+        i = scan::run(Is::<b'\n'>, text, i);
+        if i == text.len() {
+            return count;
+        }
+        count += 1;
+        i += 1;
+    }
+}

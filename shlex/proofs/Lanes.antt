@@ -1,0 +1,115 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which lanes of a vector hold a byte that stops, as a function of the bytes that were loaded. This is mostly from
+-- percent-encoding-rattle and form_urlencoded-rattle, by the same authors.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.shlex.crate.proofs.Tables use bare_lane, bare_rows, bits, in_rows, meaning_lane, meaning_rows
+from Rattle.shlex.specs use is_either, is_meaning, needs_quotes
+from native.Bool use eqb
+from native.List use get_or, length, length-map, replicate
+from std.Bool use Bool, not, ◌||◌
+from std.List use List, map, zip_with, [], ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ---- Every operation is a function of one lane
+
+pub against : {A B C : Type 0} (f : A → B → C) (group : List A) (n : ℕ) (b : B) → length group ≡ n
+    → zip_with f group (replicate n b) ≡ map (λ x. f x b) group
+unfolding replicate zip_with
+against f [] zero b _ = refl
+against f [] (suc n) b size = absurd omega
+against f (x ∷ group) zero b size = absurd omega
+against f (x ∷ group) (suc n) b size = ap (λ it. f x b ∷ it) (against f group n b omega)
+
+of_map : {A B C : Type 0} (g : B → C) (f : A → B) (group : List A) → map g (map f group) ≡ map (λ x. g (f x)) group
+of_map g f [] = refl
+of_map g f (x ∷ group) = ap (λ it. g (f x) ∷ it) (of_map g f group)
+
+both : {A B C D : Type 0} (op : B → C → D) (f : A → B) (g : A → C) (group : List A)
+    → zip_with op (map f group) (map g group) ≡ map (λ x. op (f x) (g x)) group
+unfolding zip_with
+both op f g [] = refl
+both op f g (x ∷ group) = ap (λ it. op (f x) (g x) ∷ it) (both op f g group)
+
+-- What a table has for each lane.
+looked_up : (op : ℕ → ℕ → ℕ) (source table group other places found : List ℕ) (b : ℕ)
+    → source ≡ table
+    → length group ≡ 16
+    → other ≡ replicate 16 b
+    → places ≡ zip_with op group other
+    → found ≡ map (λ i. get_or source i 0) places
+    → found ≡ map (λ x. get_or table (op x b) 0) group
+looked_up op source table group other places found b is_table size is_other is_places is_found =
+    is_found
+    ∙ (λ j. map (λ i. get_or (is_table j) i 0)
+      ((is_places ∙ ap (zip_with op group) is_other ∙ against op group 16 b size) j))
+    ∙ of_map (λ i. get_or table i 0) (λ x. op x b) group
+
+-- ---- All steps together
+
+each_lane : (f g : ℕ → Bool) (group : List ℕ) → ((x : ℕ) → x < 256 → f x ≡ g x)
+    → ((i : ℕ) → i < length group → get_or group i 0 < 256) → map f group ≡ map g group
+each_lane f g [] _ _ = refl
+each_lane f g (x ∷ group) same small =
+    (λ j. same x (small 0 omega) j ∷ each_lane f g group same (λ i below. small (suc i) (omega only below)) j)
+
+mod _ (rows group source n15 low row source' n4 high bit joined zeros : List ℕ) (result : List Bool)
+    (size : length group ≡ 16) (small : (i : ℕ) → i < 16 → get_or group i 0 < 256) (is_source : source ≡ rows)
+    (is15 : n15 ≡ replicate 16 15) (is_low : low ≡ zip_with bit_and group n15)
+    (is_row : row ≡ map (λ i. get_or source i 0) low) (is_source' : source' ≡ bits) (is4 : n4 ≡ replicate 16 4)
+    (is_high : high ≡ zip_with (λ x y. x / 2 ^ (y % 8)) group n4)
+    (is_bit : bit ≡ map (λ i. get_or source' i 0) high) (is_joined : joined ≡ zip_with bit_and row bit)
+    (is0 : zeros ≡ replicate 16 0) where
+  are_zero : zip_with eqb joined zeros ≡ map (λ x. eqb (in_rows rows x) 0) group
+  are_zero =
+      let row' : row ≡ map (λ x. get_or rows (bit_and x 15) 0) group =
+        looked_up bit_and source rows group n15 low row 15 is_source size is15 is_low is_row in
+      let bit' : bit ≡ map (λ x. get_or bits (x / 2 ^ (4 % 8)) 0) group =
+        looked_up (λ x y. x / 2 ^ (y % 8)) source' bits group n4 high bit 4 is_source' size is4 is_high is_bit in
+      let joined' : joined ≡ map (in_rows rows) group =
+        is_joined ∙ (λ j. zip_with bit_and (row' j) (bit' j))
+        ∙ both bit_and (λ x. get_or rows (bit_and x 15) 0) (λ x. get_or bits (x / 2 ^ (4 % 8)) 0) group in
+      (λ j. zip_with eqb (joined' j) (is0 j))
+      ∙ against eqb (map (in_rows rows) group) 16 0 (length-map group (in_rows rows) ∙ size)
+      ∙ of_map (λ x. eqb x 0) (in_rows rows) group
+
+  within : (i : ℕ) → i < length group → get_or group i 0 < 256
+  within i below = small i (subst (λ n. i < n) size below)
+
+  pub quotable_lanes : rows ≡ bare_rows → result ≡ zip_with eqb joined zeros → result ≡ map needs_quotes group
+  quotable_lanes same is_result =
+      is_result ∙ are_zero
+      ∙ ap (λ rows. map (λ x. eqb (in_rows rows x) 0) group) same
+      ∙ each_lane (λ x. eqb (in_rows bare_rows x) 0) needs_quotes group bare_lane within
+
+  pub meaning_lanes : rows ≡ meaning_rows → result ≡ map not (zip_with eqb joined zeros)
+      → result ≡ map is_meaning group
+  meaning_lanes same is_result =
+      is_result ∙ ap (map not) are_zero
+      ∙ of_map not (λ x. eqb (in_rows rows x) 0) group
+      ∙ ap (λ rows. map (λ x. not (eqb (in_rows rows x) 0)) group) same
+      ∙ each_lane (λ x. not (eqb (in_rows meaning_rows x) 0)) is_meaning group meaning_lane within
+
+pub is_lanes : (a : ℕ) (group one_a : List ℕ) (result : List Bool) → length group ≡ 16 → one_a ≡ replicate 16 a
+    → result ≡ zip_with eqb group one_a
+    → result ≡ map (λ x. eqb x a) group
+is_lanes a group one_a result size is_a is_result =
+    is_result ∙ ap (zip_with eqb group) is_a ∙ against eqb group 16 a size
+
+pub either_lanes : (a b : ℕ) (group one_a one_b : List ℕ) (one other result : List Bool)
+    → length group ≡ 16
+    → one_a ≡ replicate 16 a
+    → one ≡ zip_with eqb group one_a
+    → one_b ≡ replicate 16 b
+    → other ≡ zip_with eqb group one_b
+    → result ≡ zip_with (λ x y. x || y) one other
+    → result ≡ map (is_either a b) group
+either_lanes a b group one_a one_b one other result size is_a is_one is_b is_other is_result =
+    is_result
+    ∙ (λ j. zip_with (λ x y. x || y)
+      ((is_one ∙ ap (zip_with eqb group) is_a ∙ against eqb group 16 a size) j)
+      ((is_other ∙ ap (zip_with eqb group) is_b ∙ against eqb group 16 b size) j))
+    ∙ both (λ x y. x || y) (λ x. eqb x a) (λ x. eqb x b) group
+

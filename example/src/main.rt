@@ -1,0 +1,45 @@
+// Copyright 2026 The shlex-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Splits and quotes some words, and proves something about a function that writes a command line.
+
+#![targets("x86_64-linux")]
+
+use shlex::{QuoteError, Shlex};
+
+ghost { from Rattle.shlex.specs use split };
+
+/// A command that lists one file. The contract says that a shell reads four words from it, of which the last one is
+/// the name, whatever it is.
+#[total]
+pub fn list_command(name: &str) -> Result<String, QuoteError>
+    ensures {
+        (text : List ℕ) → result ≡ Ok text
+        → split text ≡ Some [ [ b'l', b's' ], [ b'-', b'l' ], [ b'-', b'-' ], name.now ]
+    }
+{
+    let quoted = shlex::try_quote(name)?;
+    let mut text = String::from("ls -l -- ");
+    text.push_str(&quoted);
+    Ok(text)
+}
+
+#[unconfined]
+fn main() {
+    let words = shlex::split("cc -O2 'my file.c' -DNAME=\"a b\" # the rest is a comment");
+    println!("{:?}", words);
+    println!("{:?}", shlex::split("echo 'no end"));
+
+    println!("{}", shlex::try_join(["echo", "it's", "$HOME", ""]).unwrap());
+    println!("{}", shlex::try_quote("a\0b").unwrap_err());
+
+    let mut words = Shlex::new("one\ntwo \"three");
+    while let Some(word) = words.next() {
+        println!("line {}: {}", words.line_no, word);
+    }
+    println!("line {}, error: {}", words.line_no, words.had_error);
+
+    for name in ["notes.txt", "a; echo oops", "it's `here`"] {
+        println!("{}", list_command(name).unwrap());
+    }
+}

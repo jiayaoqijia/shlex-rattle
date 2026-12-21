@@ -1,0 +1,40 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use list_command-returns-goal
+from Rattle.shlex.specs use IsQuoted, quoted, split
+from Rattle.shlex.specs.Laws use round_trip
+from Rattle.shlex.types use QuoteError
+from Rattle.std.specs.Borrow use contents
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleGenerated.Prelude use Ok
+from RattleOwnership.References use RefValue
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- What `&quoted` is
+same_text : (name : List ℕ) (it : Cow (RefValue (List ℕ)) (List ℕ)) (text : List ℕ)
+    → IsQuoted {E = QuoteError} false name (Ok it)
+    → text ≡ contents it
+    → text ≡ quoted name
+same_text name (Cow.Borrowed one) text (_, (_, is)) same = same ∙ is
+same_text name (Cow.Owned one) text (_, (_, is)) same = same ∙ is
+
+-- `ls -l -- ` and the quoted name are what `try_join` would write for the four words, and those come back.
+pub list_command-returns {𝓁} : list_command-returns-goal {𝓁}
+list_command-returns known text is =
+    let name : List ℕ = known.args.name.now in
+    let last : known.deref.result.now ≡ quoted name =
+      same_text name known.in_ok-quoted.field-0 known.deref.result.now
+        (subst (IsQuoted false name) known.in_ok-quoted.is known.try_quote-quoted.ensures.value)
+        known.deref.ensures.value in
+    let whole : text ≡ [ 108, 115, 32, 45, 108, 32, 45, 45, 32 ] ++ quoted name = grind (auto, is, last) in
+      ap split whole ∙ round_trip [ [ 108, 115 ], [ 45, 108 ], [ 45, 45 ], name ]

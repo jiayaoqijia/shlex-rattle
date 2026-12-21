@@ -1,0 +1,771 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+pub mod Lanes
+pub mod Reading
+pub mod Runs
+pub mod Tables
+pub mod Writing
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_empty
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+use Rattle.shlex.crate.needs {𝓁} as needs
+from Rattle.shlex.crate.proofs.Lanes use either_lanes, is_lanes, meaning_lanes, quotable_lanes
+from Rattle.shlex.crate.proofs.Reading use
+    all_words, at_the_end, blank_ends, blank_passes, comment_passes, double_added, double_at_end, double_closes,
+    double_escape, double_escape_at_end, double_opens, double_known, double_newline, double_other,
+    is_a_blank, ended_by, moved, newline, newline_here, not_newline,
+    newlines-append, newlines_after_run, one_word_more, plain_added, plain_escape, plain_escape_at_end, single_added,
+    single_at_end, single_closes, single_opens, word_at_end, word_here
+from Rattle.shlex.crate.proofs.Runs use all-pass, appended, byte-ends, byte-passes, group-passes
+from Rattle.shlex.crate.proofs.Tables use bare_lane, in_rows, bare_rows, meaning_lane, meaning_rows, one_lane
+from Rattle.shlex.crate.proofs.Writing use
+    Joined, all_added, bare_no_nul, bare_quoted, bare_run, finite_after, first_piece, joined_more, next_utf8, none_joined, nul_run,
+    piece_added, piece_at_end, piece_ends, piece_more, starts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.shlex.specs use
+    IsQuoted, needs_quotes, word-shortens,
+    Closes, IsWord, Styles, View, YieldsWord, all_bare, between, broken, double, escape, escape_all, found, has_nul,
+    in_double, is_blank, is_fine, is_meaning, newlines, one_word, plain, quoted, run, single, start, styles, view, wrap
+from Rattle.shlex.specs.Laws.Splitting use one_more
+from Rattle.shlex.specs.Laws.Utf8 use quoted-utf8, word-utf8
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-drop, length-take_of_le, replicate, take, take-append-drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Runs
+
+pub scan-impl-Stop-for-Quotable-is_stop-returns : needs.scan-impl-Stop-for-Quotable-is_stop-returns-goal
+scan-impl-Stop-for-Quotable-is_stop-returns known =
+    let byte : ℕ = known.args.byte in
+      ap (λ it. eqb it 0)
+        (one_lane bare_rows byte known.element-value.value known.element-value-2.value known.element-value.is
+          known.element-value-2.is)
+      ∙ bare_lane byte known.ranges.byte
+
+pub scan-impl-Stop-for-Meaning-is_stop-returns : needs.scan-impl-Stop-for-Meaning-is_stop-returns-goal
+scan-impl-Stop-for-Meaning-is_stop-returns known =
+    let byte : ℕ = known.args.byte in
+      ap (λ it. not (eqb it 0))
+        (one_lane meaning_rows byte known.element-value.value known.element-value-2.value known.element-value.is
+          known.element-value-2.is)
+      ∙ meaning_lane byte known.ranges.byte
+
+pub scan-impl-Stop-for-Quotable-marks-returns : needs.scan-impl-Stop-for-Quotable-marks-returns-goal
+scan-impl-Stop-for-Quotable-marks-returns known =
+    quotable_lanes bare_rows known.args.group known.from_array.result known.splat.result known.bitand.result
+      known.swizzle_dyn-row.result known.from_array-2.result known.splat-2.result known.shr.result
+      known.swizzle_dyn-bit.result known.bitand-2.result known.splat-3.result _ known.ranges.group-length
+      known.ranges.group-lanes known.from_array.ensures.value known.splat.ensures.value known.bitand.ensures.value
+      known.swizzle_dyn-row.ensures.value known.from_array-2.ensures.value known.splat-2.ensures.value
+      known.shr.ensures.value known.swizzle_dyn-bit.ensures.value known.bitand-2.ensures.value
+      known.splat-3.ensures.value refl known.simd_eq.ensures.value
+
+pub scan-impl-Stop-for-Meaning-marks-returns : needs.scan-impl-Stop-for-Meaning-marks-returns-goal
+scan-impl-Stop-for-Meaning-marks-returns known =
+    meaning_lanes meaning_rows known.args.group known.from_array.result known.splat.result known.bitand.result
+      known.swizzle_dyn-row.result known.from_array-2.result known.splat-2.result known.shr.result
+      known.swizzle_dyn-bit.result known.bitand-2.result known.splat-3.result _ known.ranges.group-length
+      known.ranges.group-lanes known.from_array.ensures.value known.splat.ensures.value known.bitand.ensures.value
+      known.swizzle_dyn-row.ensures.value known.from_array-2.ensures.value known.splat-2.ensures.value
+      known.shr.ensures.value known.swizzle_dyn-bit.ensures.value known.bitand-2.ensures.value
+      known.splat-3.ensures.value refl known.simd_ne.ensures.value
+
+pub scan-impl-Stop-for-Either-A-B-marks-returns : needs.scan-impl-Stop-for-Either-A-B-marks-returns-goal
+scan-impl-Stop-for-Either-A-B-marks-returns generics known =
+    either_lanes generics.A generics.B known.args.group known.splat.result known.splat-2.result _ _ _
+      known.ranges.group-length
+      (known.splat.ensures.value ∙ ap (replicate 16) (omega known.ranges.generics-A)) known.simd_eq.ensures.value
+      (known.splat-2.ensures.value ∙ ap (replicate 16) (omega known.ranges.generics-B))
+      known.simd_eq-2.ensures.value known.bitor.ensures.value
+
+pub scan-impl-Stop-for-Is-A-marks-returns : needs.scan-impl-Stop-for-Is-A-marks-returns-goal
+scan-impl-Stop-for-Is-A-marks-returns generics known =
+    is_lanes generics.A known.args.group known.splat.result _ known.ranges.group-length
+      (known.splat.ensures.value ∙ ap (replicate 16) (omega known.ranges.generics-A)) known.simd_eq.ensures.value
+
+pub scan-run-groups-preserved : needs.scan-run-groups-preserved-goal
+scan-run-groups-preserved generics known =
+    group-passes generics.S-Stop.stops known.args.bytes.now known.args.from known.groups.i known.from_slice.result
+      known.split_at.result.1.now _ known.first_set.result known.from_slice.ensures.value
+      known.split_at.ensures.rest known.marks.ensures.value known.first_set.ensures.first known.groups.invariant
+      known.i.result known.in-None.is known.i.is (omega (known.groups-test.is, known.len.ensures.value))
+
+pub scan-run-bytes-preserved : needs.scan-run-bytes-preserved-goal
+scan-run-bytes-preserved generics known =
+    byte-passes generics.S-Stop.stops known.args.bytes.now known.args.from known.bytes.i known.i.result
+      known.element-bytes.value known.bytes.invariant known.element-bytes.is
+      (sym known.if-not-is_stop.is ∙ known.is_stop.ensures.value) known.i.is
+
+pub scan-run-returns-clause-ends : needs.scan-run-returns-clause-ends-goal
+scan-run-returns-clause-ends generics known =
+    elim known.not-then-i-len.branch [
+      | inl way ↦
+        all-pass generics.S-Stop.stops known.args.bytes.now known.args.from known.bytes.i known.bytes.invariant
+          (omega (way.if-i-len.is, known.len-2.ensures.value))
+      | inr way ↦
+        byte-ends generics.S-Stop.stops known.args.bytes.now known.args.from known.bytes.i way.element-bytes.value
+          known.bytes.invariant way.element-bytes.is (sym way.if-not-is_stop.is ∙ way.is_stop.ensures.value)
+    ]
+
+-- ---- Before a word
+
+pub reading-skip-blanks-preserved : needs.reading-skip-blanks-preserved-goal
+reading-skip-blanks-preserved known =
+    let text : List ℕ = known.args.text.now in
+    let i : ℕ = known.blanks.i in
+    let c : ℕ = known.element-text.value in
+    let inside : i < length text = omega only (known.blanks-test.is, known.len.ensures.value) in
+      elim known.match-text.branch [
+        | inl way ↦
+          let blank : is_blank c ≡ true = grind only way.in_32.is in
+          let next : known.match-text.i ≡ i + 1 = way.i-is ∙ way.i.is in
+            (blank_passes text i known.match-text.i c known.element-text.is next blank known.blanks.invariant.0,
+            omega only (next, inside))
+        | inr way ↦
+          (comment_passes text i (i + 1) known.match-text.i c known.element-text.is way.in_35.is refl
+            (way.i-is ∙ way.run-i.ensures.ends) (omega only inside) known.blanks.invariant.0,
+          omega only (way.i-is, way.run-i.ensures.fits.1))
+      ]
+
+pub reading-skip-returns-clause-starts : needs.reading-skip-returns-clause-starts-goal
+reading-skip-returns-clause-starts known inside =
+    elim known.after-blanks.branch [
+      | inl way ↦
+        let c : ℕ = way.element-text.value in
+          word_here known.args.text.now known.blanks.i c way.element-text.is (grind only way.in_default.is)
+            (grind only way.in_default.is)
+      | inr way ↦ absurd (omega only (inside, way.blanks-test.is, known.len.ensures.value))
+    ]
+
+-- ---- Quotes
+
+pub reading-single-returns-then-stop-len-clause-closes : needs.reading-single-returns-then-stop-len-clause-closes-goal
+reading-single-returns-then-stop-len-clause-closes known =
+    let text : List ℕ = known.args.text.now in
+    let from : ℕ = known.args.from in
+    let stop : ℕ = known.run-stop.result in
+    let old : List ℕ = known.args.word.old in
+    let piece : List ℕ = drop from (take stop text) in
+      single_at_end (found (single old) (drop from text)) text (old ++ piece) stop
+        (known.if-stop-len.is ∙ known.len.ensures.value)
+        (single_added (found (single old) (drop from text)) text old piece (old ++ piece) from stop refl refl
+          known.run-stop.ensures.ends refl)
+
+pub reading-single-returns-clause-closes : needs.reading-single-returns-clause-closes-goal
+reading-single-returns-clause-closes known =
+    let text : List ℕ = known.args.text.now in
+    let from : ℕ = known.args.from in
+    let stop : ℕ = known.run-stop.result in
+    let old : List ℕ = known.args.word.old in
+    let new : List ℕ = known.args.word.new in
+    let whole = found (single old) (drop from text) in
+    let below : stop < length text =
+      omega only (known.run-stop.ensures.fits.1, known.if-stop-len.is, known.len.ensures.value) in
+    let there = has_some text stop below in
+    let ends : eqb there.0 39 ≡ true =
+      ended_by (λ c. eqb c 39) text from stop known.run-stop.ensures.ends there.0 known.requires there.1 in
+      (single_closes whole text new stop (stop + 1) there.0 there.1 refl (grind only ends)
+        (single_added whole text old known.index.result.now new from stop known.index.ensures.value
+          (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends refl),
+      omega only below)
+
+pub reading-double-returns-then-i-len-clause-closes : needs.reading-double-returns-then-i-len-clause-closes-goal
+reading-double-returns-then-i-len-clause-closes known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (double known.args.word.old) (drop known.args.from text) in
+      double_at_end whole text new stop (known.if-i-len.is ∙ known.len.ensures.value)
+        (double_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+
+pub reading-double-returns-then-text-eq34-clause-closes
+    : needs.reading-double-returns-then-text-eq34-clause-closes-goal
+reading-double-returns-then-text-eq34-clause-closes known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (double known.args.word.old) (drop known.args.from text) in
+      (double_closes whole text new stop (stop + 1) known.element-text.value known.element-text.is refl
+        known.if-text-eq34.is
+        (double_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+      ∙ ap (λ it. found (plain it) (drop (stop + 1) text)) (sym known.end-word),
+      omega only (at_bound text stop known.element-text.is))
+
+pub reading-double-returns-then-i-len-2-clause-closes : needs.reading-double-returns-then-i-len-2-clause-closes-goal
+reading-double-returns-then-i-len-2-clause-closes known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let c : ℕ = known.element-text.value in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (double known.args.word.old) (drop known.args.from text) in
+    let ends : (eqb c 34 || eqb c 92) ≡ true =
+      ended_by (λ c. eqb c 34 || eqb c 92) text known.parts.i stop known.run-stop.ensures.ends c
+        known.parts.invariant.1 known.element-text.is in
+      double_escape_at_end whole text new stop known.i.result c known.element-text.is known.i.is
+        (grind only (ends, known.if-text-eq34.is)) (known.if-i-len-2.is ∙ known.len-2.ensures.value)
+        (double_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+
+pub reading-double-parts-preserved : needs.reading-double-parts-preserved-goal
+reading-double-parts-preserved known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let c : ℕ = known.element-text.value in
+    let d : ℕ = known.element-text-2.value in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (double known.args.word.old) (drop known.args.from text) in
+    let ends : (eqb c 34 || eqb c 92) ≡ true =
+      ended_by (λ c. eqb c 34 || eqb c 92) text known.parts.i stop known.run-stop.ensures.ends c
+        known.parts.invariant.1 known.element-text.is in
+    let now : whole ≡ found (double (new ++ in_double d)) (drop known.i-2.result text) =
+      double_escape whole text new stop known.i.result c known.element-text.is known.i.is known.i-2.result d
+        known.element-text-2.is known.i-2.is (grind only (ends, known.if-text-eq34.is))
+        (double_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0) in
+    let is_new : known.match-text.word ≡ new ++ in_double d =
+      elim known.match-text.branch [
+        | inl way ↦ way.word-is ∙ double_newline new d way.in_10.is
+        | inr (inl way) ↦ way.word-is ∙ way.push.ensures.value ∙ ap (λ it. new ++ it) (double_known d way.in_36.is)
+        | inr (inr way) ↦
+          way.word-is ∙ way.push-in_default-2.ensures.value
+          ∙ ap (λ it. it ++ [ d ]) way.push-in_default.ensures.value
+          ∙ append_assoc new [ 92 ] [ d ]
+          ∙ ap (λ it. new ++ it) (double_other d way.in_default.is)
+      ] in
+      (now ∙ ap (λ it. found (double it) (drop known.i-2.result text)) (sym is_new),
+      omega only (known.i-2.is, at_bound text known.i.result known.element-text-2.is),
+      omega only (known.i-2.is, known.i.is, known.run-stop.ensures.fits.0, known.parts.invariant.2))
+
+-- ---- A word
+
+pub reading-word-returns-then-i-len : needs.reading-word-returns-then-i-len-goal
+reading-word-returns-then-i-len known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+      (word_at_end whole text new stop (known.if-i-len.is ∙ known.len.ensures.value)
+        (plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0),
+      known.run-stop.ensures.fits.1)
+
+pub reading-word-returns-in_err-i : needs.reading-word-returns-in_err-i-goal
+reading-word-returns-in_err-i known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+      single_opens whole text new stop known.i.result known.element-text.value known.element-text.is known.i.is
+        known.if-c-eq39.is
+        (plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+      ∙ subst (Closes text (found (single new) (drop known.i.result text)) known.borrow-single.new) known.in_err-i.is
+        known.single-i.ensures.closes
+
+pub reading-word-returns-in_err-i-2 : needs.reading-word-returns-in_err-i-2-goal
+reading-word-returns-in_err-i-2 known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+      double_opens whole text new stop known.i.result known.element-text.value known.element-text.is known.i.is
+        known.if-c-eq34.is
+        (plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+      ∙ subst (Closes text (found (double new) (drop known.i.result text)) known.borrow-double.new)
+        known.in_err-i-2.is known.double-i.ensures.closes
+
+pub reading-word-returns-then-i-len-2 : needs.reading-word-returns-then-i-len-2-goal
+reading-word-returns-then-i-len-2 known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+      plain_escape_at_end whole text new stop known.i.result known.element-text.value known.element-text.is
+        known.i.is known.if-c-eq92.is (known.if-i-len-then-c-eq92.is ∙ known.len-then-c-eq92.ensures.value)
+        (plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0)
+
+pub reading-word-returns-else-c-eq92 : needs.reading-word-returns-else-c-eq92-goal
+reading-word-returns-else-c-eq92 known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let c : ℕ = known.element-text.value in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+    let means : is_meaning c ≡ true =
+      ended_by is_meaning text known.parts.i stop known.run-stop.ensures.ends c known.parts.invariant.1
+        known.element-text.is in
+      (blank_ends whole text new stop known.i.result c known.element-text.is known.i.is
+        (is_a_blank c means known.if-c-eq39.is known.if-c-eq34.is known.if-c-eq92.is)
+        (plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+          known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+          known.parts.invariant.0),
+      omega only (known.i.is, at_bound text stop known.element-text.is))
+
+pub reading-word-parts-preserved : needs.reading-word-parts-preserved-goal
+reading-word-parts-preserved known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-stop.result in
+    let c : ℕ = known.element-text.value in
+    let next : ℕ = known.i.result in
+    let new : List ℕ = known.borrow-extend_from_slice.new in
+    let whole = found (plain []) (drop known.args.from text) in
+    let so_far : whole ≡ found (plain new) (drop stop text) =
+      plain_added whole text known.parts.word known.index.result.now new known.parts.i stop
+        known.index.ensures.value (appended known.extend_from_slice.ensures.value) known.run-stop.ensures.ends
+        known.parts.invariant.0 in
+      elim known.if-c-eq39.branch [
+        | inl way ↦
+          let closed = subst (Closes text (found (single new) (drop next text)) way.borrow-single.new) way.in_ok-i.is
+            way.single-i.ensures.closes in
+            (single_opens whole text new stop next c known.element-text.is known.i.is way.if-c-eq39.is so_far
+            ∙ closed.0 ∙ (λ j. found (plain (sym way.word-is j)) (drop (sym way.i-is j) text)),
+            omega only (way.i-is, closed.1))
+        | inr way ↦
+          elim way.if-c-eq34.branch [
+            | inl path ↦
+              let closed = subst (Closes text (found (double new) (drop next text)) path.borrow-double.new)
+                path.in_ok-i-2.is path.double-i.ensures.closes in
+                (double_opens whole text new stop next c known.element-text.is known.i.is path.if-c-eq34.is so_far
+                ∙ closed.0
+                ∙ (λ j. found (plain (sym (way.word-is ∙ path.word-is) j)) (drop (sym (way.i-is ∙ path.i-is) j) text)),
+                omega only (way.i-is, path.i-is, closed.1))
+            | inr path ↦
+              let d : ℕ = path.element-text-2.value in
+              let after : ℕ = path.i-2.result in
+              let is_new : path.if-text-ne10.word ≡ cond (eqb d 10) new (new ++ [ d ]) =
+                elim path.if-text-ne10.branch [
+                  | inl last ↦ last.word-is ∙ last.push.ensures.value ∙ not_newline new d last.if-text-ne10.is
+                  | inr last ↦ last.word-is ∙ newline new d last.if-text-ne10.is
+                ] in
+                (plain_escape whole text new stop next c known.element-text.is known.i.is after d
+                  path.element-text-2.is path.i-2.is path.if-c-eq92.is so_far
+                ∙ (λ j. found (plain (sym (way.word-is ∙ path.word-is ∙ is_new) j))
+                  (drop (sym (way.i-is ∙ path.i-is) j) text)),
+                omega only (way.i-is, path.i-is, path.i-2.is, at_bound text next path.element-text-2.is))
+          ]
+      ]
+
+pub reading-word-parts-smaller : needs.reading-word-parts-smaller-goal
+reading-word-parts-smaller known =
+    let text : List ℕ = known.args.text.now in
+    let kept = reading-word-parts-preserved known in
+    let further : known.i.result ≤ known.if-c-eq39.i =
+      elim known.if-c-eq39.branch [
+        | inl way ↦ omega only (way.i-is, way.single-i.ensures.goes_on way.in_ok-i.field-0 way.in_ok-i.is)
+        | inr way ↦
+          elim way.if-c-eq34.branch [
+            | inl path ↦
+              omega only (way.i-is, path.i-is, path.double-i.ensures.goes_on path.in_ok-i-2.field-0 path.in_ok-i-2.is)
+            | inr path ↦ omega only (way.i-is, path.i-is, path.i-2.is)
+          ]
+      ] in
+      omega only
+        (kept.1, further, known.i.is, known.run-stop.ensures.fits.0,
+          at_bound text known.run-stop.result known.element-text.is)
+
+-- ---- Newlines
+
+pub reading-newlines-returns-then-i-len : needs.reading-newlines-returns-then-i-len-goal
+reading-newlines-returns-then-i-len known =
+    let text : List ℕ = known.args.text.now in
+    let none_left : newlines (drop known.lines.i text) ≡ 0 =
+      newlines_after_run text known.lines.i known.run-i.result known.run-i.ensures.ends
+      ∙ ap newlines (at_the_end text known.run-i.result (known.if-i-len.is ∙ known.len.ensures.value)) in
+      omega only (known.lines.invariant.0, none_left)
+
+pub reading-newlines-lines-preserved : needs.reading-newlines-lines-preserved-goal
+reading-newlines-lines-preserved known =
+    let text : List ℕ = known.args.text.now in
+    let stop : ℕ = known.run-i.result in
+    let i : ℕ = known.lines.i in
+    let below : stop < length text =
+      omega only (known.run-i.ensures.fits.1, known.if-i-len.is, known.len.ensures.value) in
+    let there = has_some text stop below in
+    let one = newline_here text i stop known.i.result there.0 known.run-i.ensures.ends known.lines.invariant.1 there.1
+      known.i.is in
+    let all = newlines_after_run text i stop known.run-i.ensures.ends in
+      (omega only (known.lines.invariant.0, one, all, known.count.is),
+      omega only (below, known.i.is),
+      omega only (known.lines.invariant.2, known.count.is, known.i.is, known.run-i.ensures.fits.0))
+
+newlines-fit : (text : List ℕ) → newlines text ≤ length text
+newlines-fit [] = omega
+newlines-fit (c ∷ text) = go (eqb c 10) (newlines-fit text)
+  where
+    go : (b : Bool) → newlines text ≤ length text → cond b (suc (newlines text)) (newlines text) ≤ suc (length text)
+    go true fits = omega only fits
+    go false fits = omega only fits
+
+-- What is read and what is left make up the text, as far as newlines go and in length.
+pub pass_room : (text front rest : List ℕ) (count : ℕ) → count ≤ length text → front ≡ take count text
+    → rest ≡ drop count text
+    → (newlines front + newlines rest ≡ newlines text) × (newlines front + length rest ≤ length text)
+pass_room text front rest count fits is_front is_rest =
+    let whole : front ++ rest ≡ text = (λ j. is_front j ++ is_rest j) ∙ take-append-drop count text in
+    let short : length front ≡ count = ap length is_front ∙ length-take_of_le count text fits in
+    let rest_is : length rest ≡ length text - count = ap length is_rest ∙ length-drop count text in
+      (sym (newlines-append front rest) ∙ ap newlines whole,
+      omega only (newlines-fit front, short, rest_is, fits))
+
+pub bytes-impl-Shlex-pass-overflow_add-self : needs.bytes-impl-Shlex-pass-overflow_add-self-goal
+bytes-impl-Shlex-pass-overflow_add-self known =
+    let counted = pass_room known.args.self.old.rest.now known.split_at-front.result.0.now
+      known.split_at-front.result.1.now known.args.count known.requires known.split_at-front.ensures.front
+      known.split_at-front.ensures.rest in
+      omega only
+        (counted.1, known.newlines-lines.ensures.value, known.ranges.self-invariant.has_room,
+          known.wide_words.address_space)
+
+pub bytes-impl-Shlex-pass-invariant_of-self : needs.bytes-impl-Shlex-pass-invariant_of-self-goal
+bytes-impl-Shlex-pass-invariant_of-self known =
+    let counted = pass_room known.args.self.old.rest.now known.split_at-front.result.0.now
+      known.split_at-front.result.1.now known.args.count known.requires known.split_at-front.ensures.front
+      known.split_at-front.ensures.rest in
+      record {
+        has_room = omega only (counted.1, known.newlines-lines.ensures.value, known.ranges.self-invariant.has_room);
+      }
+
+pub bytes-impl-Shlex-pass-returns : needs.bytes-impl-Shlex-pass-returns-goal
+bytes-impl-Shlex-pass-returns known =
+    let old = known.args.self.old in
+    let new = known.args.self.new in
+    let counted = pass_room old.rest.now known.split_at-front.result.0.now known.split_at-front.result.1.now
+      known.args.count known.requires known.split_at-front.ensures.front known.split_at-front.ensures.rest in
+    let line : new.line_no ≡ old.line_no + known.newlines-lines.result = ap (λ it. it.line_no) known.end-self in
+    let left : newlines new.rest.now ≡ newlines known.split_at-front.result.1.now =
+      ap (λ it. newlines it.rest.now) known.end-self in
+      (ap (λ it. it.rest.now) known.end-self ∙ known.split_at-front.ensures.rest,
+      ap (λ it. it.had_error) known.end-self,
+      omega only (line, left, counted.0, known.newlines-lines.ensures.value))
+
+-- ---- The words of a text
+
+pub bytes-split-words-preserved : needs.bytes-split-words-preserved-goal
+bytes-split-words-preserved known =
+    let before : View = view known.words.shl in
+    let after : View = view known.borrow-next.new in
+      one_word_more known.args.in_bytes.now known.words.words known.borrow-push.new known.in-Some.field-0 before after
+        known.words.invariant
+        (subst (λ got. YieldsWord before got after) known.in-Some.is known.next.ensures.value.lower)
+        known.push.ensures.value
+
+pub bytes-split-words-smaller : needs.bytes-split-words-smaller-goal
+bytes-split-words-smaller known =
+    let before : View = view known.words.shl in
+    let after : View = view known.borrow-next.new in
+      word-shortens before.rest known.in-Some.field-0 after.rest
+        (moved before after known.in-Some.field-0
+          (subst (λ got. YieldsWord before got after) known.in-Some.is known.next.ensures.value.lower))
+
+pub bytes-split-returns : needs.bytes-split-returns-goal
+bytes-split-returns known =
+    let before : View = view known.words.shl in
+    let after : View = view known.borrow-next.new in
+    let all = all_words known.args.in_bytes.now known.words.words before after known.words.invariant
+      (subst (λ got. YieldsWord before got after) known.in-None.is known.next.ensures.value.lower) in
+      elim known.if-had_error.branch [
+        | inl way ↦ way.value-is ∙ sym (all ∙ ap (λ b. cond b None (Some known.words.words)) way.if-had_error.is)
+        | inr way ↦ way.value-is ∙ sym (all ∙ ap (λ b. cond b None (Some known.words.words)) way.if-had_error.is)
+      ]
+
+pub split-words-preserved : needs.split-words-preserved-goal
+split-words-preserved known =
+    let before : View = known.words.shl in
+    let after : View = known.borrow-next.new in
+      one_word_more known.args.in_str.now known.words.words known.borrow-push.new known.in-Some.field-0 before after
+        known.words.invariant
+        (subst (λ got. YieldsWord before got after) known.in-Some.is known.next.ensures.value.lower)
+        known.push.ensures.value
+
+pub split-words-smaller : needs.split-words-smaller-goal
+split-words-smaller known =
+    let before : View = known.words.shl in
+    let after : View = known.borrow-next.new in
+      word-shortens before.rest known.in-Some.field-0 after.rest
+        (moved before after known.in-Some.field-0
+          (subst (λ got. YieldsWord before got after) known.in-Some.is known.next.ensures.value.lower))
+
+pub split-returns : needs.split-returns-goal
+split-returns known =
+    let before : View = known.words.shl in
+    let after : View = known.borrow-next.new in
+    let all = all_words known.args.in_str.now known.words.words before after known.words.invariant
+      (subst (λ got. YieldsWord before got after) known.in-None.is known.next.ensures.value.lower) in
+    let error : after.had_error ≡ known.deref-shl.result.now.had_error =
+      ap (λ it. it.had_error) (sym known.deref-shl.ensures.value) in
+      elim known.if-had_error.branch [
+        | inl way ↦
+          way.value-is ∙ sym (all ∙ ap (λ b. cond b None (Some known.words.words)) (error ∙ way.if-had_error.is))
+        | inr way ↦
+          way.value-is ∙ sym (all ∙ ap (λ b. cond b None (Some known.words.words)) (error ∙ way.if-had_error.is))
+      ]
+
+pub impl-Iterator-for-Shlex-next-from_utf8_unchecked-requires
+    : needs.impl-Iterator-for-Shlex-next-from_utf8_unchecked-requires-goal
+impl-Iterator-for-Shlex-next-from_utf8_unchecked-requires known =
+    let before : View = view known.fields_of-self.inner in
+    let after : View = view known.borrow-next.new in
+    let one : List ℕ = known.in_ok-word.field-0 in
+      (word-utf8 before.rest one after.rest known.invariant_of-self.is_text
+        (moved before after one
+          (subst (λ got. YieldsWord before got after) known.in_ok-word.is known.next-word.ensures.value.lower))).0
+
+pub impl-Iterator-for-Shlex-next-invariant_of-self-2 : needs.impl-Iterator-for-Shlex-next-invariant_of-self-2-goal
+impl-Iterator-for-Shlex-next-invariant_of-self-2 known =
+    let before : View = view known.fields_of-self.inner in
+    let after : View = view known.borrow-next.new in
+    let one : List ℕ = known.in_ok-word.field-0 in
+      record {
+        is_text =
+          (word-utf8 before.rest one after.rest known.invariant_of-self.is_text
+            (moved before after one
+              (subst (λ got. YieldsWord before got after) known.in_ok-word.is
+                known.next-word.ensures.value.lower))).1;
+      }
+
+-- ---- Quoting
+
+or_true : (b : Bool) → (b || true) ≡ true
+or_true true = refl
+or_true false = refl
+
+zero_run : (stops : ℕ → Bool) (word : List ℕ) (n : ℕ) → eqb (0 + run stops (drop 0 word)) n ≡ eqb (run stops word) n
+zero_run stops word n = ap (λ it. eqb it n) omega
+
+pub quote-is_bare-returns : needs.quote-is_bare-returns-goal
+quote-is_bare-returns known =
+    let word : List ℕ = known.args.word.now in
+      (λ j. eqb (known.run.ensures.ends j) (known.len.ensures.value j)) ∙ zero_run needs_quotes word (length word)
+      ∙ sym (bare_run word)
+
+pub quote-has_nul-returns : needs.quote-has_nul-returns-goal
+quote-has_nul-returns known =
+    let word : List ℕ = known.args.word.now in
+      ap not
+        ((λ j. eqb (known.run.ensures.ends j) (known.len.ensures.value j))
+        ∙ zero_run (λ c. eqb c 0) word (length word))
+      ∙ sym (nul_run word)
+
+pub quote-piece-bytes-init : needs.quote-piece-bytes-init-goal
+quote-piece-bytes-init known =
+    let c : ℕ = known.element-word.value in
+      first_piece known.args.word.now known.args.from known.i.result c known.if-word-eq94.styles known.element-word.is
+        known.ranges-word.value known.i.is
+        (elim known.if-word-eq94.branch [
+          | inl way ↦ inl (way.if-word-eq94.is, way.styles-is)
+          | inr way ↦ inr (way.if-word-eq94.is, way.element-value.is ∙ ap Some (sym way.styles-is))
+        ])
+
+pub quote-piece-bytes-preserved : needs.quote-piece-bytes-preserved-goal
+quote-piece-bytes-preserved known =
+    piece_more known.args.word.now known.args.from known.bytes.i known.bytes.styles known.element-word-2.value
+      known.element-value.value known.element-word-2.is known.ranges-word-2.value known.element-value.is
+      known.bytes.invariant known.left.result known.left.is known.i-2.result known.i-2.is known.if-left-eq0.is
+
+pub quote-piece-returns-clause-ends : needs.quote-piece-returns-clause-ends-goal
+quote-piece-returns-clause-ends known =
+    elim known.after-bytes.branch [
+      | inl way ↦
+        piece_ends known.args.word.now known.args.from known.bytes.i known.bytes.styles way.element-word-2.value
+          way.element-value.value way.element-word-2.is way.ranges-word-2.value way.element-value.is
+          known.bytes.invariant way.left.result way.left.is way.if-left-eq0.is
+      | inr way ↦
+        piece_at_end known.args.word.now known.args.from known.bytes.i known.bytes.styles
+          (omega only (way.bytes-test.is, known.len.ensures.value)) known.bytes.invariant
+    ]
+
+pub quote-add-pieces-init : needs.quote-add-pieces-init-goal
+quote-add-pieces-init known =
+    (ap (λ it. known.args.text.old ++ it)
+      (starts known.args.word.now (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)),
+    omega)
+
+pub quote-add-pieces-preserved : needs.quote-add-pieces-preserved-goal
+quote-add-pieces-preserved known =
+    (piece_added known.args.word.now known.args.text.old known.pieces.text known.borrow-add_piece.new known.pieces.i
+      known.piece-stop.result.0 known.piece-stop.result.1 known.index.result.now known.piece-stop.ensures.ends
+      known.index.ensures.value known.add_piece.ensures.value known.pieces.invariant.0,
+    known.piece-stop.ensures.fits.1)
+
+pub quote-add-returns : needs.quote-add-returns-goal
+quote-add-returns known =
+    known.end-text
+    ∙ all_added known.args.word.now known.pieces.text known.args.text.old known.pieces.i
+      (omega only (known.pieces-test.is, known.len.ensures.value)) known.pieces.invariant.0
+
+pub quote-add_piece-loop-c-init : needs.quote-add_piece-loop-c-init-goal
+quote-add_piece-loop-c-init known = grind (auto, append_assoc)
+
+pub quote-add_piece-loop-c-preserved : needs.quote-add_piece-loop-c-preserved-goal
+quote-add_piece-loop-c-preserved known = grind (auto, append_assoc)
+
+pub quote-add_piece-returns : needs.quote-add_piece-returns-goal
+quote-add_piece-returns known = grind (auto, append_assoc, append-nil)
+
+pub quote-add_next-returns : needs.quote-add_next-returns-goal
+quote-add_next-returns known =
+    let word : List ℕ = known.args.word.now in
+      (elim known.not-then-not-allow_nul.branch [
+        | inl way ↦ ap (λ b. b || not (has_nul word)) way.if-not-allow_nul.is
+        | inr way ↦
+          (λ j. way.if-not-allow_nul.is j || not ((sym way.has_nul.ensures.value ∙ way.if-has_nul.is) j))
+      ],
+      known.add.ensures.value
+      ∙ elim known.if-not-is_first.branch [
+        | inl way ↦
+          ap (λ it. it ++ quoted word) (way.text-is ∙ way.push.ensures.value)
+          ∙ append_assoc known.args.text.old [ 32 ] (quoted word)
+          ∙ (λ j. known.args.text.old ++ (cond (sym way.if-not-is_first.is j) [] [ 32 ] ++ quoted word))
+        | inr way ↦
+          ap (λ it. it ++ quoted word) way.text-is
+          ∙ (λ j. known.args.text.old ++ (cond (sym way.if-not-is_first.is j) [] [ 32 ] ++ quoted word))
+      ])
+
+pub bytes-impl-Quoter-quote-returns-then-is_bare : needs.bytes-impl-Quoter-quote-returns-then-is_bare-goal
+bytes-impl-Quoter-quote-returns-then-is_bare known =
+    let word : List ℕ = known.args.in_bytes.now in
+    let bare : all_bare word ≡ true = sym known.is_bare.ensures.value ∙ known.if-is_bare.is in
+    let some_there = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+      (ap (λ b. known.args.self.now.allow_nul || not b) (bare_no_nul word bare) ∙ or_true known.args.self.now.allow_nul,
+      (bare, sym (bare_quoted word bare some_there)))
+
+pub bytes-impl-Quoter-join-loop-words-preserved : needs.bytes-impl-Quoter-join-loop-words-preserved-goal
+bytes-impl-Quoter-join-loop-words-preserved generics known =
+    let gives = generics.I-IntoIter-Iterator.next_gives in
+    let item = known.in-Some.field-0 in
+    let before = known.loop-words.words in
+    let after = known.borrow-next.new in
+    let added = subst
+      (λ result. elim result [
+        | Ok _ ↦
+          (is_fine known.args.self.now.allow_nul item.now ≡ true)
+          × (known.borrow-add_next.new
+            ≡ known.loop-words.text ++ (cond known.loop-words.is_first [] [ 32 ] ++ quoted item.now))
+        | Err _ ↦ is_fine known.args.self.now.allow_nul item.now ≡ false
+      ])
+      known.in_ok-add_next.is known.add_next.ensures.value in
+    let step = subst (λ result. gives before result after) known.in-Some.is known.next.ensures.value in
+      (joined_more gives known.args.self.now.allow_nul known.into_iter-words.result known.loop-words.text
+        known.borrow-add_next.new known.loop-words.is_first before after item known.loop-words.invariant.0 step
+        added.0 added.1,
+      finite_after generics.I-IntoIter-Iterator.remaining known.into_iter-words.result before after item step
+        known.loop-words.invariant.1)
+
+pub bytes-impl-Quoter-join-returns : needs.bytes-impl-Quoter-join-returns-goal
+bytes-impl-Quoter-join-returns generics known =
+    let gives = generics.I-IntoIter-Iterator.next_gives in
+    let first = known.into_iter-words.result in
+    let (items, gave, fine, is, _) = known.loop-words.invariant.0 in
+    let step = subst (λ result. gives known.loop-words.words result known.borrow-next.new) known.in-None.is
+      known.next.ensures.value in
+      (first, known.into_iter-words.ensures.value, (items, then_drains gives first items gave step, fine, is))
+
+-- ---- Text
+
+cow_utf8 : {E : Type 0} (allow_nul : Bool) (word : List ℕ) (it : Result (Cow (RefValue (List ℕ)) (List ℕ)) E)
+    → IsUtf8 word
+    → IsQuoted allow_nul word it
+    → (text : Cow (RefValue (List ℕ)) (List ℕ)) → it ≡ Ok text → IsUtf8 (elim text [ Cow.Borrowed t ↦ t.now | Cow.Owned t ↦ t ])
+cow_utf8 allow_nul word it valid quote text is = go text (subst (IsQuoted allow_nul word) is quote)
+  where
+    go : (text : Cow (RefValue (List ℕ)) (List ℕ)) → IsQuoted {E = Unit {0}} allow_nul word (Ok text)
+        → IsUtf8 (elim text [ Cow.Borrowed t ↦ t.now | Cow.Owned t ↦ t ])
+    go (Cow.Borrowed t) (_, (_, same)) = subst IsUtf8 (sym same) (quoted-utf8 word valid)
+    go (Cow.Owned t) (_, (_, same)) = subst IsUtf8 (sym same) (quoted-utf8 word valid)
+
+pub impl-Quoter-quote-from_utf8_unchecked-requires : needs.impl-Quoter-quote-from_utf8_unchecked-requires-goal
+impl-Quoter-quote-from_utf8_unchecked-requires known =
+    let word : List ℕ = known.as_bytes.result.now in
+      cow_utf8 known.args.self.now.inner.allow_nul word known.quote.result
+        (subst IsUtf8 (sym known.as_bytes.ensures.same) known.as_bytes.ensures.is_utf8) known.quote.ensures.value
+        (Cow.Borrowed known.in-Borrowed.field-0) (known.in-Ok.is ∙ ap Ok known.in-Borrowed.is)
+
+pub impl-Quoter-quote-from_utf8_unchecked-in-Owned-requires
+    : needs.impl-Quoter-quote-from_utf8_unchecked-in-Owned-requires-goal
+impl-Quoter-quote-from_utf8_unchecked-in-Owned-requires known =
+    let word : List ℕ = known.as_bytes.result.now in
+      cow_utf8 known.args.self.now.inner.allow_nul word known.quote.result
+        (subst IsUtf8 (sym known.as_bytes.ensures.same) known.as_bytes.ensures.is_utf8) known.quote.ensures.value
+        (Cow.Owned known.in-Owned.field-0) (known.in-Ok.is ∙ ap Ok known.in-Owned.is)
+
+mod _ ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ where
+  pub impl-Quoter-join-loop-words-init : needs.impl-Quoter-join-loop-words-init-goal
+  impl-Quoter-join-loop-words-init generics known =
+      let gives = generics.I-IntoIter-Iterator.next_gives in
+      let first = known.into_iter-words.result in
+      let allow = known.args.self.now.inner.allow_nul in
+        (subst (λ it. Joined gives allow first it true first) (sym known.new-text.ensures.value)
+          (none_joined gives allow first),
+        λ is. is,
+        subst IsUtf8 (sym known.new-text.ensures.value) utf8_empty)
+
+  pub impl-Quoter-join-loop-words-preserved : needs.impl-Quoter-join-loop-words-preserved-goal
+  impl-Quoter-join-loop-words-preserved generics known =
+      let gives = generics.I-IntoIter-Iterator.next_gives in
+      let item = known.in-Some.field-0 in
+      let word : List ℕ = known.as_bytes.result.now in
+      let before = known.loop-words.words in
+      let after = known.borrow-next.new in
+      let allow = known.args.self.now.inner.allow_nul in
+      let text : List ℕ = known.loop-words.text in
+      let new : List ℕ = known.borrow-add_next.new in
+      let is_first = known.loop-words.is_first in
+      let added = subst
+        (λ result. elim result [
+          | Ok _ ↦
+            (is_fine allow word ≡ true) × (new ≡ text ++ (cond is_first [] [ 32 ] ++ quoted word))
+          | Err _ ↦ is_fine allow word ≡ false
+        ])
+        known.in_ok-add_next.is known.add_next.ensures.value in
+      let same : word ≡ item.now = known.as_bytes.ensures.same in
+      let is_new : new ≡ text ++ (cond is_first [] [ 32 ] ++ quoted item.now) =
+        added.1 ∙ ap (λ it. text ++ (cond is_first [] [ 32 ] ++ quoted it)) same in
+      let step = subst (λ result. gives before result after) known.in-Some.is known.next.ensures.value in
+        (joined_more gives allow known.into_iter-words.result text new is_first before after item
+          known.loop-words.invariant.0 step (ap (is_fine allow) (sym same) ∙ added.0) is_new,
+        finite_after generics.I-IntoIter-Iterator.remaining known.into_iter-words.result before after item step
+          known.loop-words.invariant.1,
+        subst IsUtf8 (sym is_new)
+          (next_utf8 text item.now is_first known.loop-words.invariant.2 known.as_bytes.ensures.is_utf8))
+
+  pub impl-Quoter-join-from_utf8_unchecked-requires : needs.impl-Quoter-join-from_utf8_unchecked-requires-goal
+  impl-Quoter-join-from_utf8_unchecked-requires generics known = known.loop-words.invariant.2
+
+  pub impl-Quoter-join-returns : needs.impl-Quoter-join-returns-goal
+  impl-Quoter-join-returns generics known =
+      let gives = generics.I-IntoIter-Iterator.next_gives in
+      let first = known.into_iter-words.result in
+      let (items, gave, fine, is, _) = known.loop-words.invariant.0 in
+      let step = subst (λ result. gives known.loop-words.words result known.borrow-next.new) known.in-None.is
+        known.next.ensures.value in
+        (first, known.into_iter-words.ensures.value,
+          (items, then_drains gives first items gave step, fine, known.from_utf8_unchecked.ensures.value ∙ is))

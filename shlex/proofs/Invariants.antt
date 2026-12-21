@@ -1,0 +1,121 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.shlex.crate.given {𝓁} as asked_for
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Iterator.Ending use endless
+from Rattle.shlex.crate.proofs.Reading use Left
+from Rattle.shlex.crate.proofs.Runs use Reached
+from Rattle.shlex.crate.proofs.Writing use Joined, Piece, StaysFinite
+from Rattle.shlex.specs use between, double, escape_all, found, from_here, newlines, plain, quoted, view
+from RattleOwnership.References use RefValue
+from Rattle.std.contracts use string-String-read-Hidden
+from native.List use drop, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub scan-run : (generics : _) → asked_for.scan-run-given generics
+scan-run generics = record {
+  groups = λ now. Reached generics.S-Stop.stops now.bytes.now now.from now.i;
+  groups-measure = λ now. length now.bytes - now.i;
+  bytes = λ now. Reached generics.S-Stop.stops now.bytes.now now.from now.i;
+  bytes-measure = λ now. length now.bytes - now.i;
+}
+
+-- What is still to be read gives what the whole text gives.
+abbrev pub reading-skip : asked_for.reading-skip-given
+reading-skip = record {
+  blanks = λ now.
+      (found between now.text.now ≡ found between (drop now.i now.text.now)) × (now.i ≤ length now.text.now);
+  blanks-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub reading-word : asked_for.reading-word-given
+reading-word = record {
+  parts = λ now.
+      (found (plain []) (drop now.from now.text.now) ≡ found (plain now.word) (drop now.i now.text.now))
+      × (now.i ≤ length now.text.now);
+  parts-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub reading-double : asked_for.reading-double-given
+reading-double = record {
+  parts = λ now.
+      (found (double now.args.word.old) (drop now.from now.text.now)
+        ≡ found (double now.word.old) (drop now.i now.text.now))
+      × (now.i ≤ length now.text.now) × (now.from ≤ now.i);
+  parts-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub reading-newlines : asked_for.reading-newlines-given
+reading-newlines = record {
+  lines = λ now.
+      (newlines now.text.now ≡ now.count + newlines (drop now.i now.text.now))
+      × (now.i ≤ length now.text.now) × (now.count ≤ now.i);
+  lines-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub quote-piece : asked_for.quote-piece-given
+quote-piece = record {
+  bytes = λ now. Piece now.word.now now.from now.i now.styles;
+  bytes-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub quote-add : asked_for.quote-add-given
+quote-add = record {
+  pieces = λ now.
+      (now.text.old ++ from_here (drop now.i now.word.now) ≡ now.args.text.old ++ quoted now.word.now)
+      × (now.i ≤ length now.word.now);
+  pieces-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub quote-add_piece : asked_for.quote-add_piece-given
+quote-add_piece = record {
+  loop-c = λ now.
+      now.text.old ++ escape_all now.c-iterator ≡ now.args.text.old ++ ([ 34 ] ++ escape_all now.piece.now);
+}
+
+abbrev pub bytes-split : asked_for.bytes-split-given
+bytes-split = record {
+  words = λ now. Left now.in_bytes.now now.words (view now.shl);
+  words-measure = λ now. length now.shl.rest.now;
+}
+
+abbrev pub split : asked_for.split-given
+split = record {
+  words = λ now. Left now.in_str.now now.words now.shl;
+  words-measure = λ now. length now.shl.rest;
+}
+
+abbrev pub bytes-impl-Quoter-join : (g : _) → asked_for.bytes-impl-Quoter-join-given g
+bytes-impl-Quoter-join g = record {
+  loop-words = λ now.
+      let so_far =
+        Joined g.I-IntoIter-Iterator.next_gives now.self.now.allow_nul now.words-initial now.text now.is_first
+          now.words in
+        so_far × StaysFinite g.I-IntoIter-Iterator.remaining now.words-initial now.words;
+  loop-words-measure = λ now. g.I-IntoIter-Iterator.remaining.at_most now.words;
+}
+
+abbrev pub impl-Quoter-join : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _)
+    → asked_for.impl-Quoter-join-given g
+impl-Quoter-join g = record {
+  loop-words = λ now.
+      let so_far =
+        Joined g.I-IntoIter-Iterator.next_gives now.self.now.inner.allow_nul now.words-initial now.text
+          now.is_first now.words in
+        so_far × StaysFinite g.I-IntoIter-Iterator.remaining now.words-initial now.words × IsUtf8 now.text;
+  loop-words-measure = λ now. g.I-IntoIter-Iterator.remaining.at_most now.words;
+}
+
+abbrev pub bytes-impl-Quoter-join-loop-words-bound : (g : _) → asked_for.bytes-impl-Quoter-join-loop-words-bound-given g
+bytes-impl-Quoter-join-loop-words-bound _ = endless
+
+abbrev pub impl-Quoter-join-loop-words-bound : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _)
+    → asked_for.impl-Quoter-join-loop-words-bound-given g
+impl-Quoter-join-loop-words-bound _ = endless

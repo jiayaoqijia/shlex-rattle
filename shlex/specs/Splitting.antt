@@ -1,0 +1,90 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a command line is split into words, after sections 2.2 and 2.3 of the POSIX Shell Command Language,
+-- https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html
+--
+-- A byte is a number below 256, and a text is the list of its bytes. The text is read from left to right, one byte at a
+-- time, and a `State` says what the bytes before have led to. This file is all that a reader has to compare with POSIX
+-- and with the documentation of the Rust crate `shlex`.
+--
+-- Only quotes, backslashes, blanks and comments mean something here. A shell also knows operators such as `|` and `;`,
+-- expansions such as `$HOME`, `*` and `~`, `$'..'`, here-documents, aliases and reserved words. Here those are
+-- characters like any other. There is one more difference, at `escaped`.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- A space, a tab or a newline. These end a word.
+abbrev pub is_blank : ℕ → Bool
+is_blank c = eqb c 32 || eqb c 9 || eqb c 10
+
+-- Those that are in a word have what it has so far, without the quotes and backslashes that are gone.
+pub data State : Type 0 where
+  between : State -- before a word, or after one
+  comment : State -- after a `#` where a word could start
+  plain : List ℕ → State -- in a word, and not in quotes
+  escaped : List ℕ → State -- the same, after a backslash
+  single : List ℕ → State -- between single quotes
+  double : List ℕ → State -- between double quotes
+  double_escaped : List ℕ → State -- the same, after a backslash
+
+-- A character that isn't quoted and isn't blank (2.2.1, 2.2.2, 2.2.3)
+abbrev pub unquoted : (word : List ℕ) → ℕ → State
+unquoted word c =
+    cond (eqb c 39) (single word) ( -- '
+      cond (eqb c 34) (double word) ( -- "
+        cond (eqb c 92) (escaped word) -- \
+          (plain (word ++ [ c ]))))
+
+-- What a backslash and this character stand for between double quotes: `$`, a backtick, `"` and `\` stand for
+-- themselves, and a newline for nothing. Before any other character, the backslash stays (2.2.3).
+abbrev pub in_double : ℕ → List ℕ
+in_double c = cond (eqb c 10) [] (cond (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) [ c ] [ 92, c ])
+
+-- What one more byte leads to
+abbrev pub next : State → ℕ → State
+next between c = cond (is_blank c) between (cond (eqb c 35) comment (unquoted [] c)) -- 35 is `#`
+next comment c = cond (eqb c 10) between comment
+next (plain word) c = cond (is_blank c) between (unquoted word c)
+-- A backslash and a newline are left out. POSIX does that before it looks for words. Here they are in a word, so
+-- they start one, which is empty if a blank follows.
+next (escaped word) c = plain (cond (eqb c 10) word (word ++ [ c ]))
+next (single word) c = cond (eqb c 39) (plain word) (single (word ++ [ c ]))
+next (double word) c = cond (eqb c 34) (plain word) (cond (eqb c 92) (double_escaped word) (double (word ++ [ c ])))
+next (double_escaped word) c = double (word ++ in_double c)
+
+-- The word that this byte ends
+abbrev pub ends : State → ℕ → Option (List ℕ)
+ends (plain word) c = cond (is_blank c) (some word) none
+ends _ _ = none
+
+-- The words of a text, and whether it is in error. It is if it ends within quotes or after a backslash. The words are
+-- then those before the one with the error.
+pub record Reading : Type 0 where
+  pub words : List (List ℕ)
+  pub is_broken : Bool
+
+abbrev pub put_first : Option (List ℕ) → Reading → Reading
+put_first none reading = reading
+put_first (some word) reading = record { words = word ∷ reading.words; is_broken = reading.is_broken }
+
+abbrev pub at_end : State → Reading
+at_end between = record { words = []; is_broken = false }
+at_end comment = record { words = []; is_broken = false }
+at_end (plain word) = record { words = [ word ]; is_broken = false }
+at_end _ = record { words = []; is_broken = true }
+
+abbrev pub read : State → List ℕ → Reading
+read state [] = at_end state
+read state (c ∷ rest) = put_first (ends state c) (read (next state c) rest)
+
+abbrev pub words_or_none : Reading → Option (List (List ℕ))
+words_or_none reading = cond reading.is_broken none (some reading.words)
+
+-- What `split` gives
+abbrev pub split : List ℕ → Option (List (List ℕ))
+split text = words_or_none (read between text)

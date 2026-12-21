@@ -1,0 +1,56 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers. The proofs are in the files below.
+
+mod Laws where
+
+pub mod Quoting
+pub mod Safety
+pub mod Splitting
+pub mod Utf8
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsThen
+from Rattle.shlex.specs.Laws.Quoting use split_joined
+from Rattle.shlex.specs.Laws.Safety use exposed_joined, exposed_quoted
+from Rattle.shlex.specs.Laws.Splitting use all_given
+from Rattle.shlex.specs.Quoting use joined, quoted
+from Rattle.shlex.specs.Shell use Place, exposed, is_special
+from Rattle.shlex.specs.Splitting use State, read, split
+from Rattle.shlex.specs.Steps use Each, View, YieldsWord, newlines, start
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- Any words come back from the text that `try_join` writes.
+pub round_trip : (words : List (List ℕ)) → split (joined words) ≡ some words
+round_trip = split_joined
+
+-- The same for one word and `try_quote`.
+pub word_comes_back : (word : List ℕ) → split (quoted word) ≡ some [ word ]
+word_comes_back word = split_joined [ word ]
+
+-- No character that is special to a shell stands unquoted in what `try_quote` writes, whatever comes after it.
+pub quoted_is_safe : (word tail : List ℕ)
+    → (seen : List ℕ) × Each (λ c. is_special c ≡ false) seen
+      × (exposed Place.outside (quoted word ++ tail) ≡ seen ++ exposed Place.outside tail)
+quoted_is_safe = exposed_quoted
+
+-- In what `try_join` writes, only spaces do. The definition says that those are between the words.
+pub joined_is_safe : (words : List (List ℕ)) (tail : List ℕ)
+    → (seen : List ℕ) × Each (λ c. (c ≡ 32) ⊎ (is_special c ≡ false)) seen
+      × (exposed Place.outside (joined words ++ tail) ≡ seen ++ exposed Place.outside tail)
+joined_is_safe = exposed_joined
+
+-- If a new iterator gave these words and then `None`, they are the words of the text. `had_error` then says whether
+-- the text is in error, and `line_no` is the number of its newlines, plus one.
+pub iterator_gives {ℓ} : (text : List ℕ) (words : List (List ℕ)) (last : View)
+    → YieldsThen (Lifted {ℓ} YieldsWord) (start text) words none last
+    → ((read State.between text).words ≡ words)
+      × (last.had_error ≡ (read State.between text).is_broken)
+      × (last.line_no ≡ 1 + newlines text)
+iterator_gives text = all_given (start text)

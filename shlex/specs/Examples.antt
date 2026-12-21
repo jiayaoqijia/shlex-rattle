@@ -1,0 +1,238 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The definitions at some values, which the proof checker computes. Most are from the tests of the Rust crate `shlex`.
+-- An arrow stands for a newline.
+
+from Rattle.shlex.specs.Quoting use quoted
+from Rattle.shlex.specs.Shell use Place, exposed
+from Rattle.shlex.specs.Splitting use split
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- Splitting
+
+-- <foo$baz> is <foo$baz>
+split-1 : split [ 102, 111, 111, 36, 98, 97, 122 ] ≡ some [ [ 102, 111, 111, 36, 98, 97, 122 ] ]
+split-1 = refl
+
+-- <foo baz> is <foo>, <baz>
+split-2 : split [ 102, 111, 111, 32, 98, 97, 122 ] ≡ some [ [ 102, 111, 111 ], [ 98, 97, 122 ] ]
+split-2 = refl
+
+-- <foo"bar"baz> is <foobarbaz>
+split-3
+    : split [ 102, 111, 111, 34, 98, 97, 114, 34, 98, 97, 122 ]
+      ≡ some [ [ 102, 111, 111, 98, 97, 114, 98, 97, 122 ] ]
+split-3 = refl
+
+-- <foo "bar"baz> is <foo>, <barbaz>
+split-4
+    : split [ 102, 111, 111, 32, 34, 98, 97, 114, 34, 98, 97, 122 ]
+      ≡ some [ [ 102, 111, 111 ], [ 98, 97, 114, 98, 97, 122 ] ]
+split-4 = refl
+
+-- <   foo ↵bar> is <foo>, <bar>
+split-5 : split [ 32, 32, 32, 102, 111, 111, 32, 10, 98, 97, 114 ] ≡ some [ [ 102, 111, 111 ], [ 98, 97, 114 ] ]
+split-5 = refl
+
+-- <foo\↵bar> is <foobar>
+split-6 : split [ 102, 111, 111, 92, 10, 98, 97, 114 ] ≡ some [ [ 102, 111, 111, 98, 97, 114 ] ]
+split-6 = refl
+
+-- <"foo\↵bar"> is <foobar>
+split-7 : split [ 34, 102, 111, 111, 92, 10, 98, 97, 114, 34 ] ≡ some [ [ 102, 111, 111, 98, 97, 114 ] ]
+split-7 = refl
+
+-- <'baz\$b'> is <baz\$b>
+split-8 : split [ 39, 98, 97, 122, 92, 36, 98, 39 ] ≡ some [ [ 98, 97, 122, 92, 36, 98 ] ]
+split-8 = refl
+
+-- <'baz\''> is an error
+split-9 : split [ 39, 98, 97, 122, 92, 39, 39 ] ≡ none
+split-9 = refl
+
+-- <\> is an error
+split-10 : split [ 92 ] ≡ none
+split-10 = refl
+
+-- <"\> is an error
+split-11 : split [ 34, 92 ] ≡ none
+split-11 = refl
+
+-- <'\> is an error
+split-12 : split [ 39, 92 ] ≡ none
+split-12 = refl
+
+-- <"> is an error
+split-13 : split [ 34 ] ≡ none
+split-13 = refl
+
+-- <'> is an error
+split-14 : split [ 39 ] ≡ none
+split-14 = refl
+
+-- <foo #bar↵baz> is <foo>, <baz>
+split-15 : split [ 102, 111, 111, 32, 35, 98, 97, 114, 10, 98, 97, 122 ] ≡ some [ [ 102, 111, 111 ], [ 98, 97, 122 ] ]
+split-15 = refl
+
+-- <foo #bar> is <foo>
+split-16 : split [ 102, 111, 111, 32, 35, 98, 97, 114 ] ≡ some [ [ 102, 111, 111 ] ]
+split-16 = refl
+
+-- <foo#bar> is <foo#bar>
+split-17 : split [ 102, 111, 111, 35, 98, 97, 114 ] ≡ some [ [ 102, 111, 111, 35, 98, 97, 114 ] ]
+split-17 = refl
+
+-- <foo"#bar> is an error
+split-18 : split [ 102, 111, 111, 34, 35, 98, 97, 114 ] ≡ none
+split-18 = refl
+
+-- <'\n'> is <\n>
+split-19 : split [ 39, 92, 110, 39 ] ≡ some [ [ 92, 110 ] ]
+split-19 = refl
+
+-- <'\\n'> is <\\n>
+split-20 : split [ 39, 92, 92, 110, 39 ] ≡ some [ [ 92, 92, 110 ] ]
+split-20 = refl
+
+-- <> is no words
+split-21 : split [] ≡ some []
+split-21 = refl
+
+-- <a '' b> is <a>, <>, <b>
+split-22 : split [ 97, 32, 39, 39, 32, 98 ] ≡ some [ [ 97 ], [], [ 98 ] ]
+split-22 = refl
+
+-- <"\a\$"> is <\a$>
+split-23 : split [ 34, 92, 97, 92, 36, 34 ] ≡ some [ [ 92, 97, 36 ] ]
+split-23 = refl
+
+-- <a \↵ b> is <a>, <>, <b>
+split-24 : split [ 97, 32, 92, 10, 32, 98 ] ≡ some [ [ 97 ], [], [ 98 ] ]
+split-24 = refl
+
+-- ---- Quoting
+
+-- <> is <''>
+quoted-1 : quoted [] ≡ [ 39, 39 ]
+quoted-1 = refl
+
+-- <foobar> is <foobar>
+quoted-2 : quoted [ 102, 111, 111, 98, 97, 114 ] ≡ [ 102, 111, 111, 98, 97, 114 ]
+quoted-2 = refl
+
+-- <foo bar> is <'foo bar'>
+quoted-3 : quoted [ 102, 111, 111, 32, 98, 97, 114 ] ≡ [ 39, 102, 111, 111, 32, 98, 97, 114, 39 ]
+quoted-3 = refl
+
+-- <"foo bar'"> is <"\"foo bar'\"">
+quoted-4
+    : quoted [ 34, 102, 111, 111, 32, 98, 97, 114, 39, 34 ]
+      ≡ [ 34, 92, 34, 102, 111, 111, 32, 98, 97, 114, 39, 92, 34, 34 ]
+quoted-4 = refl
+
+-- <'foo bar'> is <"'foo bar'">
+quoted-5 : quoted [ 39, 102, 111, 111, 32, 98, 97, 114, 39 ] ≡ [ 34, 39, 102, 111, 111, 32, 98, 97, 114, 39, 34 ]
+quoted-5 = refl
+
+-- <"> is <'"'>
+quoted-6 : quoted [ 34 ] ≡ [ 39, 34, 39 ]
+quoted-6 = refl
+
+-- <"'> is <"\"'">
+quoted-7 : quoted [ 34, 39 ] ≡ [ 34, 92, 34, 39, 34 ]
+quoted-7 = refl
+
+-- <hello!world> is <'hello!world'>
+quoted-8
+    : quoted [ 104, 101, 108, 108, 111, 33, 119, 111, 114, 108, 100 ]
+      ≡ [ 39, 104, 101, 108, 108, 111, 33, 119, 111, 114, 108, 100, 39 ]
+quoted-8 = refl
+
+-- <'hello!world> is <"'hello"'!world'>
+quoted-9
+    : quoted [ 39, 104, 101, 108, 108, 111, 33, 119, 111, 114, 108, 100 ]
+      ≡ [ 34, 39, 104, 101, 108, 108, 111, 34, 39, 33, 119, 111, 114, 108, 100, 39 ]
+quoted-9 = refl
+
+-- <'hello!> is <"'hello"'!'>
+quoted-10 : quoted [ 39, 104, 101, 108, 108, 111, 33 ] ≡ [ 34, 39, 104, 101, 108, 108, 111, 34, 39, 33, 39 ]
+quoted-10 = refl
+
+-- <hello ^ world> is <'hello ''^ world'>
+quoted-11
+    : quoted [ 104, 101, 108, 108, 111, 32, 94, 32, 119, 111, 114, 108, 100 ]
+      ≡ [ 39, 104, 101, 108, 108, 111, 32, 39, 39, 94, 32, 119, 111, 114, 108, 100, 39 ]
+quoted-11 = refl
+
+-- <hello^> is <hello'^'>
+quoted-12 : quoted [ 104, 101, 108, 108, 111, 94 ] ≡ [ 104, 101, 108, 108, 111, 39, 94, 39 ]
+quoted-12 = refl
+
+-- <!world'> is <'!world'"'">
+quoted-13 : quoted [ 33, 119, 111, 114, 108, 100, 39 ] ≡ [ 39, 33, 119, 111, 114, 108, 100, 39, 34, 39, 34 ]
+quoted-13 = refl
+
+-- <{a, b}> is <'{a, b}'>
+quoted-14 : quoted [ 123, 97, 44, 32, 98, 125 ] ≡ [ 39, 123, 97, 44, 32, 98, 125, 39 ]
+quoted-14 = refl
+
+-- <↵> is <'↵'>
+quoted-15 : quoted [ 10 ] ≡ [ 39, 10, 39 ]
+quoted-15 = refl
+
+-- <^> is <'^'>
+quoted-16 : quoted [ 94 ] ≡ [ 39, 94, 39 ]
+quoted-16 = refl
+
+-- <foo^bar> is <foo'^bar'>
+quoted-17 : quoted [ 102, 111, 111, 94, 98, 97, 114 ] ≡ [ 102, 111, 111, 39, 94, 98, 97, 114, 39 ]
+quoted-17 = refl
+
+-- <↵x^> is <'↵x''^'>
+quoted-18 : quoted [ 10, 120, 94 ] ≡ [ 39, 10, 120, 39, 39, 94, 39 ]
+quoted-18 = refl
+
+-- <↵^x> is <'↵''^x'>
+quoted-19 : quoted [ 10, 94, 120 ] ≡ [ 39, 10, 39, 39, 94, 120, 39 ]
+quoted-19 = refl
+
+-- <↵ ^x> is <'↵ ''^x'>
+quoted-20 : quoted [ 10, 32, 94, 120 ] ≡ [ 39, 10, 32, 39, 39, 94, 120, 39 ]
+quoted-20 = refl
+
+-- <{a,b}> is <'{a,b}'>
+quoted-21 : quoted [ 123, 97, 44, 98, 125 ] ≡ [ 39, 123, 97, 44, 98, 125, 39 ]
+quoted-21 = refl
+
+-- <a,b> is <'a,b'>
+quoted-22 : quoted [ 97, 44, 98 ] ≡ [ 39, 97, 44, 98, 39 ]
+quoted-22 = refl
+
+-- <a..b> is <a..b>
+quoted-23 : quoted [ 97, 46, 46, 98 ] ≡ [ 97, 46, 46, 98 ]
+quoted-23 = refl
+
+-- <'$> is <"'"'$'>
+quoted-24 : quoted [ 39, 36 ] ≡ [ 34, 39, 34, 39, 36, 39 ]
+quoted-24 = refl
+
+-- <"^> is <'"''^'>
+quoted-25 : quoted [ 34, 94 ] ≡ [ 39, 34, 39, 39, 94, 39 ]
+quoted-25 = refl
+
+-- <a`b> is <'a`b'>
+quoted-26 : quoted [ 97, 96, 98 ] ≡ [ 39, 97, 96, 98, 39 ]
+quoted-26 = refl
+
+-- <\'$> is <"\\'"'$'>
+quoted-27 : quoted [ 92, 39, 36 ] ≡ [ 34, 92, 92, 39, 34, 39, 36, 39 ]
+quoted-27 = refl
+
+-- ---- What a shell sees
+
+-- <a;"$b"'$c'> shows <a;$>
+exposed-1 : exposed Place.outside [ 97, 59, 34, 36, 98, 34, 39, 36, 99, 39 ] ≡ [ 97, 59, 36 ]
+exposed-1 = refl

@@ -1,0 +1,125 @@
+// Copyright 2026 The shlex-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Looking for the next byte that means something, 16 at a time. This and its proofs are mostly from
+//! percent-encoding-rattle and form_urlencoded-rattle, by the same authors.
+
+use core::simd::Mask;
+use core::simd::prelude::*;
+
+/// What ends a run of bytes.
+pub(crate) trait Stop: Copy {
+    ghost stops: { ℕ → Bool };
+
+    fn is_stop(self, byte: u8) -> bool
+        ensures { result ≡ stops byte };
+
+    /// Which of 16 bytes are such ones.
+    fn marks(self, group: u8x16) -> Mask<i8, 16>
+        ensures { specs.bools result ≡ specs.map stops group };
+}
+
+/// The bit for each high half. Bytes from 128 on are in neither set.
+const BITS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// A byte that can't be written without quotes.
+#[derive(Clone, Copy)]
+pub(crate) struct Quotable;
+
+/// Which bytes can: for each low half, a bit for each high half with which it can.
+const BARE: [u8; 16] =
+    [0xb8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0x54, 0x50, 0x74, 0x54, 0x74];
+
+impl Stop for Quotable {
+    ghost stops = { specs.needs_quotes };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        BARE[(byte & 15) as usize] & BITS[(byte >> 4) as usize] == 0
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        let row = u8x16::from_array(BARE).swizzle_dyn(group & u8x16::splat(15));
+        let bit = u8x16::from_array(BITS).swizzle_dyn(group >> u8x16::splat(4));
+        (row & bit).simd_eq(u8x16::splat(0))
+    }
+}
+
+/// A byte that means something in a word that isn't in quotes: a blank, a quote or a backslash.
+#[derive(Clone, Copy)]
+pub(crate) struct Meaning;
+
+const MEANING: [u8; 16] = [4, 0, 4, 0, 0, 0, 0, 4, 0, 1, 1, 0, 0x20, 0, 0, 0];
+
+impl Stop for Meaning {
+    ghost stops = { specs.is_meaning };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        MEANING[(byte & 15) as usize] & BITS[(byte >> 4) as usize] != 0
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        let row = u8x16::from_array(MEANING).swizzle_dyn(group & u8x16::splat(15));
+        let bit = u8x16::from_array(BITS).swizzle_dyn(group >> u8x16::splat(4));
+        (row & bit).simd_ne(u8x16::splat(0))
+    }
+}
+
+/// One of two characters.
+#[derive(Clone, Copy)]
+pub(crate) struct Either<const A: u8, const B: u8>;
+
+impl<const A: u8, const B: u8> Stop for Either<A, B> {
+    ghost stops = { specs.is_either A B };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        byte == A || byte == B
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        group.simd_eq(u8x16::splat(A)) | group.simd_eq(u8x16::splat(B))
+    }
+}
+
+/// One character.
+#[derive(Clone, Copy)]
+pub(crate) struct Is<const A: u8>;
+
+impl<const A: u8> Stop for Is<A> {
+    ghost stops = { λ byte. eqb byte A };
+
+    #[inline(always)]
+    fn is_stop(self, byte: u8) -> bool {
+        byte == A
+    }
+
+    #[inline(always)]
+    fn marks(self, group: u8x16) -> Mask<i8, 16> {
+        group.simd_eq(u8x16::splat(A))
+    }
+}
+
+/// How many bytes come before the first one that stops, from `from` on. The result is its place.
+#[inline(always)]
+pub(crate) fn run<S: Stop>(stop: S, bytes: &[u8], from: usize) -> usize
+    requires { from ≤ length bytes.now }
+    ensures ends { result ≡ from + specs.run S-Stop.stops (drop from bytes.now) }
+    ensures fits { (from ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut i = from;
+    'groups: while bytes.len() - i >= 16 {
+        if let Some(place) = stop.marks(u8x16::from_slice(bytes.split_at(i).1)).first_set() {
+            return i + place;
+        }
+        i += 16;
+    }
+    'bytes: while i < bytes.len() && !stop.is_stop(bytes[i]) {
+        i += 1;
+    }
+    i
+}

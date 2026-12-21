@@ -1,0 +1,180 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is quoted is read back.
+
+from Prim.Native.Nat use ℕ
+from Rattle.shlex.specs.Laws.Splitting use begins, double_byte, plain_run, read-found, read_of, single_run
+from Rattle.shlex.specs.Quoting use
+    Styles, all_bare, allowed, allowed_first, both, escape, escape_all, from_here, has_any, has_nul, is_bare, joined,
+    pieces, quoted, wrap
+from Rattle.shlex.specs.Splitting use Reading, State, is_blank, put_first, read, split, words_or_none
+from Rattle.shlex.specs.Steps use Each, StartsWord, found, is_either, is_meaning, one_word
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One piece
+
+-- What the styles say of the piece that they can write.
+abbrev pub Able : Styles → List ℕ → Type 0
+Able s piece =
+    (s.bare ≡ true → Each (λ c. is_bare c ≡ true) piece)
+    × (s.single ≡ true → Each (λ c. eqb c 39 ≡ false) piece)
+    × (s.double ≡ true → Each (λ c. (eqb c 33 || eqb c 94) ≡ false) piece)
+    × (has_any s ≡ true)
+
+each_and_one : (Is : ℕ → Type 0) (piece : List ℕ) (c : ℕ) → Each Is piece → Is c → Each Is (piece ++ [ c ])
+each_and_one Is [] c _ here = (here, tt)
+each_and_one Is (x ∷ piece) c (one, others) here = (one, each_and_one Is piece c others here)
+
+left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+left true _ _ = refl
+left false _ clash = clash
+
+right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+right true _ is = is
+right false true _ = refl
+right false false clash = clash
+
+pub able_more : (s : Styles) (piece : List ℕ) (c : ℕ) → Able s piece → has_any (both s (allowed c)) ≡ true
+    → Able (both s (allowed c)) (piece ++ [ c ])
+able_more s piece c (bare, single, double, _) some_left =
+    let a = allowed c in
+      (λ is. each_and_one (λ c. is_bare c ≡ true) piece c (bare (left s.bare a.bare is)) (right s.bare a.bare is),
+      λ is. each_and_one (λ c. eqb c 39 ≡ false) piece c (single (left s.single a.single is))
+        (let here = right s.single a.single is in grind_qf only here),
+      λ is. each_and_one (λ c. (eqb c 33 || eqb c 94) ≡ false) piece c (double (left s.double a.double is))
+        (let here = right s.double a.double is in grind_qf only here),
+      some_left)
+
+pub able_first : (c : ℕ) → Able (allowed_first c) [ c ]
+able_first c =
+    (λ is. (grind_qf only is, tt), λ is. (grind_qf only is, tt), λ is. (grind_qf only is, tt), grind_qf)
+
+bare_means : (c : ℕ) → is_bare c ≡ true → is_meaning c ≡ false
+bare_means c is = grind only is
+
+each_plain : (piece : List ℕ) → Each (λ c. is_bare c ≡ true) piece → Each (λ c. is_meaning c ≡ false) piece
+each_plain [] _ = tt
+each_plain (c ∷ piece) (here, others) = (bare_means c here, each_plain piece others)
+
+escaped_run : (one piece rest : List ℕ)
+    → found (State.double one) (escape_all piece ++ rest) ≡ found (State.double (one ++ piece)) rest
+escaped_run one [] rest = ap (λ it. found (State.double it) rest) (sym (append-nil one))
+escaped_run one (c ∷ piece) rest =
+    here (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) refl
+    ∙ escaped_run (one ++ [ c ]) piece rest
+    ∙ ap (λ it. found (State.double it) rest) (append_assoc one [ c ] piece)
+  where
+    here : (b : Bool) → (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) ≡ b
+        → found (State.double one) ((cond b [ 92, c ] [ c ] ++ escape_all piece) ++ rest)
+          ≡ found (State.double (one ++ [ c ])) (escape_all piece ++ rest)
+    here true is =
+        let other : eqb c 10 ≡ false = grind only is in
+        (λ j. found (State.double (one ++ cond (other j) [] (cond (is j) [ c ] [ 92, c ]))) (escape_all piece ++ rest))
+    here false is = double_byte one c (escape_all piece ++ rest) (grind_qf only is)
+
+pub piece_comes_back : (s : Styles) (one piece rest : List ℕ) → Able s piece
+    → found (State.plain one) (wrap s piece ++ rest) ≡ found (State.plain (one ++ piece)) rest
+piece_comes_back s one piece rest (bare, single, _, _) = go s.bare s.single bare single
+  where
+    go : (b q : Bool)
+        → (b ≡ true → Each (λ c. is_bare c ≡ true) piece)
+        → (q ≡ true → Each (λ c. eqb c 39 ≡ false) piece)
+        → found (State.plain one)
+            (cond b piece (cond q ([ 39 ] ++ piece ++ [ 39 ]) ([ 34 ] ++ escape_all piece ++ [ 34 ])) ++ rest)
+          ≡ found (State.plain (one ++ piece)) rest
+    go true _ bare _ = plain_run one piece rest (each_plain piece (bare refl))
+    go false true _ single =
+        ap (found (State.single one)) (append_assoc piece [ 39 ] rest)
+        ∙ single_run one piece (39 ∷ rest) (single refl)
+    go false false _ _ =
+        ap (found (State.double one)) (append_assoc (escape_all piece) [ 34 ] rest)
+        ∙ escaped_run one piece (34 ∷ rest)
+
+-- ---- One word
+
+pieces_come_back : (s : Styles) (piece rest one tail : List ℕ) → Able s piece
+    → found (State.plain one) (pieces s piece rest ++ tail) ≡ found (State.plain (one ++ (piece ++ rest))) tail
+pieces_come_back s piece [] one tail able =
+    piece_comes_back s one piece tail able
+    ∙ ap (λ it. found (State.plain (one ++ it)) tail) (sym (append-nil piece))
+pieces_come_back s piece (c ∷ rest) one tail able =
+    go (has_any (both s (allowed c))) refl (pieces_come_back (both s (allowed c)) (piece ++ [ c ]) rest one tail)
+      (pieces_come_back (allowed_first c) [ c ] rest (one ++ piece) tail (able_first c))
+  where
+    go : (b : Bool) → has_any (both s (allowed c)) ≡ b
+        → (Able (both s (allowed c)) (piece ++ [ c ])
+          → found (State.plain one) (pieces (both s (allowed c)) (piece ++ [ c ]) rest ++ tail)
+            ≡ found (State.plain (one ++ ((piece ++ [ c ]) ++ rest))) tail)
+        → found (State.plain (one ++ piece)) (pieces (allowed_first c) [ c ] rest ++ tail)
+          ≡ found (State.plain ((one ++ piece) ++ ([ c ] ++ rest))) tail
+        → found (State.plain one)
+            (cond b (pieces (both s (allowed c)) (piece ++ [ c ]) rest)
+                (wrap s piece ++ pieces (allowed_first c) [ c ] rest)
+              ++ tail)
+          ≡ found (State.plain (one ++ (piece ++ c ∷ rest))) tail
+    go true some_left same _ =
+        same (able_more s piece c able some_left)
+        ∙ ap (λ it. found (State.plain (one ++ it)) tail) (append_assoc piece [ c ] rest)
+    go false _ _ other =
+        ap (found (State.plain one)) (append_assoc (wrap s piece) (pieces (allowed_first c) [ c ] rest) tail)
+        ∙ piece_comes_back s one piece (pieces (allowed_first c) [ c ] rest ++ tail) able
+        ∙ other
+        ∙ ap (λ it. found (State.plain it) tail) (append_assoc one piece (c ∷ rest))
+
+-- Quoted text starts a word: it starts with a quote or with a character that needs none.
+piece_starts : (s : Styles) (c : ℕ) (piece rest : List ℕ) → Able s (c ∷ piece) → StartsWord (wrap s (c ∷ piece) ++ rest)
+piece_starts s c piece rest (bare, _, _, _) = go s.bare s.single bare
+  where
+    go : (b q : Bool) → (b ≡ true → Each (λ c. is_bare c ≡ true) (c ∷ piece))
+        → StartsWord
+            (cond b (c ∷ piece) (cond q ([ 39 ] ++ (c ∷ piece) ++ [ 39 ]) ([ 34 ] ++ escape_all (c ∷ piece) ++ [ 34 ]))
+              ++ rest)
+    go true _ bare = let is : is_bare c ≡ true = (bare refl).0 in (grind only is, grind only is)
+    go false true _ = (refl, refl)
+    go false false _ = (refl, refl)
+
+pieces_start : (s : Styles) (c : ℕ) (piece rest tail : List ℕ) → Able s (c ∷ piece)
+    → StartsWord (pieces s (c ∷ piece) rest ++ tail)
+pieces_start s c piece [] tail able = piece_starts s c piece tail able
+pieces_start s c piece (d ∷ rest) tail able =
+    go (has_any (both s (allowed d))) refl (pieces_start (both s (allowed d)) c (piece ++ [ d ]) rest tail)
+  where
+    go : (b : Bool) → has_any (both s (allowed d)) ≡ b
+        → (Able (both s (allowed d)) (c ∷ piece ++ [ d ])
+          → StartsWord (pieces (both s (allowed d)) (c ∷ piece ++ [ d ]) rest ++ tail))
+        → StartsWord
+            (cond b (pieces (both s (allowed d)) (c ∷ piece ++ [ d ]) rest)
+                (wrap s (c ∷ piece) ++ pieces (allowed_first d) [ d ] rest)
+              ++ tail)
+    go true some_left same = same (able_more s (c ∷ piece) d able some_left)
+    go false _ _ =
+        subst StartsWord (sym (append_assoc (wrap s (c ∷ piece)) (pieces (allowed_first d) [ d ] rest) tail))
+          (piece_starts s c piece (pieces (allowed_first d) [ d ] rest ++ tail) able)
+
+word_comes_back : (word tail : List ℕ) → found State.between (quoted word ++ tail) ≡ found (State.plain word) tail
+word_comes_back [] tail = refl
+word_comes_back (c ∷ rest) tail =
+    begins (quoted (c ∷ rest) ++ tail) (pieces_start (allowed_first c) c [] rest tail (able_first c))
+    ∙ pieces_come_back (allowed_first c) [ c ] rest [] tail (able_first c)
+
+-- ---- All words
+
+pub all_come_back : (words : List (List ℕ))
+    → read State.between (joined words) ≡ record { words = words; is_broken = false }
+all_come_back [] = refl
+all_come_back (word ∷ []) =
+    ap (read State.between) (sym (append-nil (quoted word)))
+    ∙ read-found State.between (quoted word ++ [])
+    ∙ ap read_of (word_comes_back word [])
+all_come_back (word ∷ other ∷ words) =
+    read-found State.between (quoted word ++ 32 ∷ joined (other ∷ words))
+    ∙ ap read_of (word_comes_back word (32 ∷ joined (other ∷ words)))
+    ∙ ap (put_first (some word)) (all_come_back (other ∷ words))
+
+pub split_joined : (words : List (List ℕ)) → split (joined words) ≡ some words
+split_joined words = ap words_or_none (all_come_back words)

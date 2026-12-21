@@ -1,0 +1,270 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Splitting and quoting only take away or add ASCII characters, so valid UTF-8 stays valid.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Text.Str use before_ascii, test_append, test_ascii, test_cut, test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.shlex.specs.Quoting use
+    Styles, allowed, allowed_first, both, escape, escape_all, from_here, has_any, pieces, quoted, wrap
+from Rattle.shlex.specs.Splitting use State, ends, in_double, is_blank, next, unquoted
+from Rattle.shlex.specs.Steps use Found, broken, found, nothing, one_word, or_later
+from native.Bool use eqb
+from native.List use drop, drop_left, get_elem?, length, take, take_left
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+at_length : (front : List ℕ) (c : ℕ) (back : List ℕ) → get_elem? (front ++ c ∷ back) (length front) ≡ some c
+at_length [] c back = refl
+at_length (_ ∷ front) c back = at_length front c back
+
+-- A text can be cut before and after an ASCII character.
+cut : (front : List ℕ) (c : ℕ) (back : List ℕ) → c < 128 → is_utf8 (front ++ c ∷ back) ≡ true
+    → (is_utf8 front ≡ true) × (is_utf8 back ≡ true)
+cut front c back small whole =
+    let text : List ℕ = front ++ c ∷ back in
+    let parts = test_cut (length front) text whole (before_ascii text (length front) c (at_length front c back) small) in
+      (ap is_utf8 (sym (take_left front (c ∷ back))) ∙ parts.0,
+      sym (test_ascii c back small) ∙ ap is_utf8 (sym (drop_left front (c ∷ back))) ∙ parts.1)
+
+one : (c : ℕ) (back : List ℕ) → c < 128 → is_utf8 back ≡ true → is_utf8 (c ∷ back) ≡ true
+one c back small is = test_ascii c back small ∙ is
+
+gone : (front : List ℕ) (c : ℕ) (back : List ℕ) → c < 128 → is_utf8 (front ++ c ∷ back) ≡ true
+    → is_utf8 (front ++ back) ≡ true
+gone front c back small whole = let it = cut front c back small whole in test_append front back it.0 it.1
+
+kept : (front : List ℕ) (c : ℕ) (back : List ℕ) → is_utf8 (front ++ c ∷ back) ≡ true
+    → is_utf8 ((front ++ [ c ]) ++ back) ≡ true
+kept front c back whole = ap is_utf8 (append_assoc front [ c ] back) ∙ whole
+
+-- ---- Splitting
+
+-- What is known of the text that is left. In a comment, that may start in the middle of a character.
+abbrev Holds : State → List ℕ → Type 0
+Holds State.between text = is_utf8 text ≡ true
+Holds State.comment text = (front : List ℕ) × (is_utf8 (front ++ text) ≡ true)
+Holds (State.plain it) text = is_utf8 (it ++ text) ≡ true
+Holds (State.escaped it) text = is_utf8 (it ++ text) ≡ true
+Holds (State.single it) text = is_utf8 (it ++ text) ≡ true
+Holds (State.double it) text = is_utf8 (it ++ text) ≡ true
+Holds (State.double_escaped it) text = is_utf8 (it ++ 92 ∷ text) ≡ true
+
+abbrev AreUtf8 : Found → Type 0
+AreUtf8 (one_word it rest) = (is_utf8 it ≡ true) × (is_utf8 rest ≡ true)
+AreUtf8 nothing = Unit {0}
+AreUtf8 broken = Unit {0}
+
+small_as : (c n : ℕ) → eqb c n ≡ true → n < 128 → c < 128
+small_as c n is small = grind only (is, small)
+
+mod _ (it : List ℕ) (c : ℕ) (rest : List ℕ) (whole : is_utf8 (it ++ c ∷ rest) ≡ true) where
+  without : (n : ℕ) → n < 128 → eqb c n ≡ true → is_utf8 (it ++ rest) ≡ true
+  without n small is = gone it c rest (small_as c n is small) whole
+
+  unquoted_holds : Holds (unquoted it c) rest
+  unquoted_holds = quote (eqb c 39) refl
+    where
+      backslash : (b : Bool) → eqb c 92 ≡ b → Holds (cond b (State.escaped it) (State.plain (it ++ [ c ]))) rest
+      backslash true is = without 92 omega is
+      backslash false _ = kept it c rest whole
+      quotes : (b : Bool) → eqb c 34 ≡ b
+          → Holds (cond b (State.double it) (cond (eqb c 92) (State.escaped it) (State.plain (it ++ [ c ])))) rest
+      quotes true is = without 34 omega is
+      quotes false _ = backslash (eqb c 92) refl
+      quote : (b : Bool) → eqb c 39 ≡ b
+          → Holds
+              (cond b (State.single it)
+                (cond (eqb c 34) (State.double it) (cond (eqb c 92) (State.escaped it) (State.plain (it ++ [ c ])))))
+              rest
+      quote true is = without 39 omega is
+      quote false _ = quotes (eqb c 34) refl
+
+  single_holds : Holds (next (State.single it) c) rest
+  single_holds = go (eqb c 39) refl
+    where
+      go : (b : Bool) → eqb c 39 ≡ b → Holds (cond b (State.plain it) (State.single (it ++ [ c ]))) rest
+      go true is = without 39 omega is
+      go false _ = kept it c rest whole
+
+  double_holds : Holds (next (State.double it) c) rest
+  double_holds = quotes (eqb c 34) refl
+    where
+      backslash : (b : Bool) → eqb c 92 ≡ b
+          → Holds (cond b (State.double_escaped it) (State.double (it ++ [ c ]))) rest
+      backslash true is =
+          let same : c ≡ 92 = grind only is in subst (λ c. is_utf8 (it ++ c ∷ rest) ≡ true) same whole
+      backslash false _ = kept it c rest whole
+      quotes : (b : Bool) → eqb c 34 ≡ b
+          → Holds (cond b (State.plain it) (cond (eqb c 92) (State.double_escaped it) (State.double (it ++ [ c ])))) rest
+      quotes true is = without 34 omega is
+      quotes false _ = backslash (eqb c 92) refl
+
+  escaped_holds : Holds (next (State.escaped it) c) rest
+  escaped_holds = go (eqb c 10) refl
+    where
+      go : (b : Bool) → eqb c 10 ≡ b → Holds (State.plain (cond b it (it ++ [ c ]))) rest
+      go true is = without 10 omega is
+      go false _ = kept it c rest whole
+
+double_escaped_holds : (it : List ℕ) (c : ℕ) (rest : List ℕ) → is_utf8 (it ++ 92 ∷ c ∷ rest) ≡ true
+    → is_utf8 ((it ++ in_double c) ++ rest) ≡ true
+double_escaped_holds it c rest whole = newline (eqb c 10) refl
+  where
+    left : is_utf8 (it ++ c ∷ rest) ≡ true
+    left = gone it 92 (c ∷ rest) omega whole
+    others : (b : Bool) → is_utf8 ((it ++ cond b [ c ] [ 92, c ]) ++ rest) ≡ true
+    others true = kept it c rest left
+    others false = ap is_utf8 (append_assoc it [ 92, c ] rest) ∙ whole
+    newline : (b : Bool) → eqb c 10 ≡ b
+        → is_utf8 ((it ++ cond b [] (cond (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) [ c ] [ 92, c ])) ++ rest)
+          ≡ true
+    newline true is =
+        ap (λ it. is_utf8 (it ++ rest)) (append-nil it) ∙ gone it c rest (small_as c 10 is omega) left
+    newline false _ = others (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92)
+
+blank_small : (c : ℕ) → is_blank c ≡ true → c < 128
+blank_small c is = grind only is
+
+holds_on : (state : State) (c : ℕ) (rest : List ℕ) → Holds state (c ∷ rest) → ends state c ≡ none
+    → Holds (next state c) rest
+holds_on State.between c rest whole _ = blank (is_blank c) refl
+  where
+    hash : (b : Bool) → Holds (cond b State.comment (unquoted [] c)) rest
+    hash true = ([ c ], whole)
+    hash false = unquoted_holds [] c rest whole
+    blank : (b : Bool) → is_blank c ≡ b
+        → Holds (cond b State.between (cond (eqb c 35) State.comment (unquoted [] c))) rest
+    blank true is = gone [] c rest (blank_small c is) whole
+    blank false _ = hash (eqb c 35)
+holds_on State.comment c rest (front, whole) _ = go (eqb c 10) refl
+  where
+    go : (b : Bool) → eqb c 10 ≡ b → Holds (cond b State.between State.comment) rest
+    go true is = (cut front c rest (small_as c 10 is omega) whole).1
+    go false _ = (front ++ [ c ], kept front c rest whole)
+holds_on (State.plain it) c rest whole ends_none = go (is_blank c) ends_none
+  where
+    go : (b : Bool) → cond b (some it) none ≡ none → Holds (cond b State.between (unquoted it c)) rest
+    go true clash = absurd (cc only clash)
+    go false _ = unquoted_holds it c rest whole
+holds_on (State.escaped it) c rest whole _ = escaped_holds it c rest whole
+holds_on (State.single it) c rest whole _ = single_holds it c rest whole
+holds_on (State.double it) c rest whole _ = double_holds it c rest whole
+holds_on (State.double_escaped it) c rest whole _ = double_escaped_holds it c rest whole
+
+at_word : (state : State) (c : ℕ) (rest one : List ℕ) → Holds state (c ∷ rest) → ends state c ≡ some one
+    → (is_utf8 one ≡ true) × (is_utf8 rest ≡ true)
+at_word State.between _ _ _ _ clash = absurd (cc only clash)
+at_word State.comment _ _ _ _ clash = absurd (cc only clash)
+at_word (State.plain it) c rest one whole is = go (is_blank c) refl is
+  where
+    go : (b : Bool) → is_blank c ≡ b → cond b (some it) none ≡ some one
+        → (is_utf8 one ≡ true) × (is_utf8 rest ≡ true)
+    go false _ clash = absurd (cc only clash)
+    go true blank same =
+        let same : it ≡ one = cc only same in
+        let parts = cut it c rest (blank_small c blank) whole in (ap is_utf8 (sym same) ∙ parts.0, parts.1)
+at_word (State.escaped _) _ _ _ _ clash = absurd (cc only clash)
+at_word (State.single _) _ _ _ _ clash = absurd (cc only clash)
+at_word (State.double _) _ _ _ _ clash = absurd (cc only clash)
+at_word (State.double_escaped _) _ _ _ _ clash = absurd (cc only clash)
+
+found_utf8 : (state : State) (text : List ℕ) → Holds state text → AreUtf8 (found state text)
+found_utf8 State.between [] _ = tt
+found_utf8 State.comment [] _ = tt
+found_utf8 (State.plain it) [] whole = (ap is_utf8 (sym (append-nil it)) ∙ whole, refl)
+found_utf8 (State.escaped _) [] _ = tt
+found_utf8 (State.single _) [] _ = tt
+found_utf8 (State.double _) [] _ = tt
+found_utf8 (State.double_escaped _) [] _ = tt
+found_utf8 state (c ∷ rest) whole = go (ends state c) refl (found_utf8 (next state c) rest)
+  where
+    go : (it : Option (List ℕ)) → ends state c ≡ it → (Holds (next state c) rest → AreUtf8 (found (next state c) rest))
+        → AreUtf8 (or_later it rest (found (next state c) rest))
+    go none is later = later (holds_on state c rest whole is)
+    go (some one) is _ = at_word state c rest one whole is
+
+-- The next word of a text that is valid UTF-8, and the text after it, are valid too.
+pub word-utf8 : (text one rest : List ℕ) → IsUtf8 text → found State.between text ≡ one_word one rest
+    → IsUtf8 one × IsUtf8 rest
+word-utf8 text one rest valid is =
+    let it = subst AreUtf8 is (found_utf8 State.between text (test_in valid)) in
+      (test_out one it.0, test_out rest it.1)
+
+-- ---- Quoting
+
+escapes_utf8 : (front piece : List ℕ) → is_utf8 (front ++ piece) ≡ true → is_utf8 (front ++ escape_all piece) ≡ true
+escapes_utf8 front [] whole = whole
+escapes_utf8 front (c ∷ piece) whole =
+    go (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) refl (λ front. escapes_utf8 front piece)
+  where
+    go : (b : Bool) → (eqb c 36 || eqb c 96 || eqb c 34 || eqb c 92) ≡ b
+        → ((front : List ℕ) → is_utf8 (front ++ piece) ≡ true → is_utf8 (front ++ escape_all piece) ≡ true)
+        → is_utf8 (front ++ (cond b [ 92, c ] [ c ] ++ escape_all piece)) ≡ true
+    go true is later =
+        let small : c < 128 = grind only is in
+        let parts = cut front c piece small whole in
+        let more : is_utf8 (front ++ 92 ∷ c ∷ piece) ≡ true =
+          test_append front (92 ∷ c ∷ piece) parts.0 (one 92 (c ∷ piece) omega (one c piece small parts.1)) in
+          ap is_utf8 (sym (append_assoc front [ 92, c ] (escape_all piece)))
+          ∙ later (front ++ [ 92, c ]) (ap is_utf8 (append_assoc front [ 92, c ] piece) ∙ more)
+    go false _ later =
+        ap is_utf8 (sym (append_assoc front [ c ] (escape_all piece))) ∙ later (front ++ [ c ]) (kept front c piece whole)
+
+wrap_utf8 : (s : Styles) (piece : List ℕ) → is_utf8 piece ≡ true → is_utf8 (wrap s piece) ≡ true
+wrap_utf8 s piece valid = go s.bare s.single
+  where
+    go : (bare single : Bool)
+        → is_utf8 (cond bare piece (cond single ([ 39 ] ++ piece ++ [ 39 ]) ([ 34 ] ++ escape_all piece ++ [ 34 ])))
+          ≡ true
+    go true _ = valid
+    go false true = one 39 (piece ++ [ 39 ]) omega (test_append piece [ 39 ] valid refl)
+    go false false =
+        one 34 (escape_all piece ++ [ 34 ]) omega
+          (test_append (escape_all piece) [ 34 ] (escapes_utf8 [] piece valid) refl)
+
+-- A character that has no style in common with those before it is ASCII.
+abbrev CanGoOn : Styles → Type 0
+CanGoOn s = (s.single || s.double) ≡ true
+
+goes_on : (s : Styles) (c : ℕ) → has_any (both s (allowed c)) ≡ true → CanGoOn s → CanGoOn (both s (allowed c))
+goes_on s c some_left on = grind_qf only (some_left, on)
+
+stops_at : (s : Styles) (c : ℕ) → has_any (both s (allowed c)) ≡ false → CanGoOn s → c < 128
+stops_at s c none_left on = grind only (none_left, on)
+
+first_on : (c : ℕ) → CanGoOn (allowed_first c)
+first_on c = grind_qf
+
+pieces_utf8 : (s : Styles) (piece rest : List ℕ) → CanGoOn s → is_utf8 (piece ++ rest) ≡ true
+    → is_utf8 (pieces s piece rest) ≡ true
+pieces_utf8 s piece [] _ valid = wrap_utf8 s piece (ap is_utf8 (sym (append-nil piece)) ∙ valid)
+pieces_utf8 s piece (c ∷ rest) on valid =
+    go (has_any (both s (allowed c))) refl (pieces_utf8 (both s (allowed c)) (piece ++ [ c ]) rest)
+      (pieces_utf8 (allowed_first c) [ c ] rest (first_on c))
+  where
+    go : (b : Bool) → has_any (both s (allowed c)) ≡ b
+        → (CanGoOn (both s (allowed c)) → is_utf8 ((piece ++ [ c ]) ++ rest) ≡ true
+          → is_utf8 (pieces (both s (allowed c)) (piece ++ [ c ]) rest) ≡ true)
+        → (is_utf8 (c ∷ rest) ≡ true → is_utf8 (pieces (allowed_first c) [ c ] rest) ≡ true)
+        → is_utf8
+            (cond b (pieces (both s (allowed c)) (piece ++ [ c ]) rest)
+              (wrap s piece ++ pieces (allowed_first c) [ c ] rest))
+          ≡ true
+    go true some_left same _ = same (goes_on s c some_left on) (kept piece c rest valid)
+    go false none_left _ other =
+        let small : c < 128 = stops_at s c none_left on in
+        let parts = cut piece c rest small valid in
+          test_append (wrap s piece) (pieces (allowed_first c) [ c ] rest) (wrap_utf8 s piece parts.0)
+            (other (one c rest small parts.1))
+
+pub quoted-utf8 : (word : List ℕ) → IsUtf8 word → IsUtf8 (quoted word)
+quoted-utf8 word valid = test_out (quoted word) (go word (test_in valid))
+  where
+    go : (word : List ℕ) → is_utf8 word ≡ true → is_utf8 (quoted word) ≡ true
+    go [] _ = refl
+    go (c ∷ rest) valid = pieces_utf8 (allowed_first c) [ c ] rest (first_on c) valid

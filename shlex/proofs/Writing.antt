@@ -1,0 +1,288 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps that quote a word.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next, take_next
+from Rattle.core.specs.Traits.Iterator use Drains, Steps, Yields
+from Rattle.core.specs.Traits.Iterator.Ending use IsFinite, Remaining
+from Rattle.shlex.crate.proofs.Tables use both_is, entry_is, table
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_empty
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.shlex.specs.Laws.Utf8 use quoted-utf8
+from Rattle.shlex.specs use
+    AreFine, Each, EachWord, EndsPiece, Styles, all_bare, allowed, allowed_first, both, escape_all, from_here,
+    has_any, has_nul, is_bare, is_fine, joined, needs_quotes, part, pieces, quoted, run, styles, texts, wrap
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, drop-drop, drop-take, drop_of_length-le, get_elem?, length, length-drop, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, map, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One piece
+
+-- The styles `n` can write the word from `from` to `i`, and going on from there gives the right text.
+abbrev pub Piece : (word : List ℕ) (from i n : ℕ) → Type 0
+Piece word from i n =
+    (from < i) × (i ≤ length word) × (n < 8) × ¬ (n ≡ 0)
+    × (pieces (styles n) (part word from i) (drop i word) ≡ from_here (drop from word))
+
+nonzero : (n : ℕ) → n < 8 → has_any (styles n) ≡ true → ¬ (n ≡ 0)
+nonzero n small some_are is = absurd (cc only (sym some_are ∙ ap (λ n. has_any (styles n)) is))
+
+first_is : (c n : ℕ) → c < 256 → ((c ≡ 94) × (n ≡ 2)) ⊎ (¬ (c ≡ 94) × (get_elem? table c ≡ some n))
+    → (n < 8) × (styles n ≡ allowed_first c)
+first_is c n _ (inl (is, two)) = (omega only two, ap styles two ∙ sym (ap allowed_first is))
+first_is c n small (inr (other, at)) =
+    let it = entry_is c n small at in
+    let no : eqb c 94 ≡ false = grind only other in
+      (it.0, it.1 ∙ sym (ap (λ b. cond b (record { bare = false; single = true; double = false }) (allowed c)) no))
+
+first_has : (c : ℕ) → has_any (allowed_first c) ≡ true
+first_has c = grind_qf
+
+pub first_piece : (word : List ℕ) (from i c n : ℕ) → get_elem? word from ≡ some c → c < 256 → i ≡ from + 1
+    → ((c ≡ 94) × (n ≡ 2)) ⊎ (¬ (c ≡ 94) × (get_elem? table c ≡ some n))
+    → Piece word from i n
+first_piece word from i c n at small is_i ways =
+    let it = first_is c n small ways in
+    let one : i - from ≡ 1 = omega only is_i in
+    let whole : drop from word ≡ c ∷ drop i word = drop_next word from at ∙ ap (λ n. c ∷ drop n word) (sym is_i) in
+    let front : part word from i ≡ [ c ] = (λ j. take (one j) (whole j)) in
+      (omega only is_i,
+      omega only (is_i, at_bound word from at),
+      it.0,
+      nonzero n it.0 (ap has_any it.1 ∙ first_has c),
+      (λ j. pieces (it.1 j) (front j) (drop i word)) ∙ ap from_here (sym whole))
+
+part_more : (word : List ℕ) (from i next c : ℕ) → from < i → get_elem? word i ≡ some c → next ≡ i + 1
+    → part word from next ≡ part word from i ++ [ c ]
+part_more word from i next c below at is_next =
+    let k : ℕ = i - from in
+    let there : get_elem? (drop from word) k ≡ some c =
+      sym (at_drop (drop from word) k)
+      ∙ ap (λ it. get_elem? it 0) (drop-drop k from word)
+      ∙ at_drop word (from + k)
+      ∙ ap (get_elem? word) (let it : from + k ≡ i = omega only below in it)
+      ∙ at in
+      ap (λ n. take n (drop from word)) (let it : next - from ≡ k + 1 = omega only (is_next, below) in it)
+      ∙ take_next (drop from word) k there
+
+mod _ (word : List ℕ) (from i n d m : ℕ) (at : get_elem? word i ≡ some d) (small : d < 256)
+    (is_m : get_elem? table d ≡ some m) (so_far : Piece word from i n) where
+  entry : (m < 8) × (styles m ≡ allowed d)
+  entry = entry_is d m small is_m
+  met : (bit_and n m < 8) × (styles (bit_and n m) ≡ both (styles n) (styles m)) × (has_any (styles n) ≡ not (eqb n 0))
+  met = both_is n m so_far.2 entry.0
+
+  styles_are : styles (bit_and n m) ≡ both (styles n) (allowed d)
+  styles_are = met.1 ∙ ap (both (styles n)) entry.1
+
+  mod _ (left : ℕ) (is_left : left ≡ bit_and n m) where
+    same : styles left ≡ both (styles n) (allowed d)
+    same = ap styles is_left ∙ styles_are
+
+    low : left < 8
+    low = subst (λ n. n < 8) (sym is_left) met.0
+
+    -- A `left` of 0 says that no style is left.
+    any_left : has_any (both (styles n) (allowed d)) ≡ not (eqb left 0)
+    any_left = ap has_any (sym same) ∙ (both_is left 0 low omega).2
+
+    pub piece_more : (next : ℕ) → next ≡ i + 1 → ¬ (left ≡ 0) → Piece word from next left
+    piece_more next is_next some_left =
+        let any : has_any (both (styles n) (allowed d)) ≡ true =
+          any_left ∙ (let it : not (eqb left 0) ≡ true = grind only some_left in it) in
+        let s : Styles = both (styles n) (allowed d) in
+        let p : List ℕ = part word from i in
+        let rest : List ℕ = drop next word in
+        let whole : drop i word ≡ d ∷ rest = drop_next word i at ∙ ap (λ n. d ∷ drop n word) (sym is_next) in
+          (omega only (is_next, so_far.0),
+          omega only (is_next, at_bound word i at),
+          low,
+          some_left,
+          (λ j. pieces (same j) (part_more word from i next d so_far.0 at is_next j) rest)
+          ∙ sym (ap (λ b. cond b (pieces s (p ++ [ d ]) rest) (wrap (styles n) p ++ pieces (allowed_first d) [ d ] rest)) any)
+          ∙ ap (pieces (styles n) p) (sym whole)
+          ∙ so_far.4)
+
+    pub piece_ends : left ≡ 0 → EndsPiece word from i n
+    piece_ends none_left =
+        let any : has_any (both (styles n) (allowed d)) ≡ false =
+          any_left ∙ (let it : not (eqb left 0) ≡ false = grind only none_left in it) in
+        let s : Styles = both (styles n) (allowed d) in
+        let p : List ℕ = part word from i in
+        let rest : List ℕ = drop (i + 1) word in
+        let whole : drop i word ≡ d ∷ rest = drop_next word i at in
+          sym so_far.4
+          ∙ ap (pieces (styles n) p) whole
+          ∙ ap (λ b. cond b (pieces s (p ++ [ d ]) rest) (wrap (styles n) p ++ pieces (allowed_first d) [ d ] rest)) any
+          ∙ ap (λ it. wrap (styles n) p ++ from_here it) (sym whole)
+
+pub piece_at_end : (word : List ℕ) (from i n : ℕ) → length word ≤ i → Piece word from i n → EndsPiece word from i n
+piece_at_end word from i n done so_far =
+    let none_left : drop i word ≡ [] = drop_of_length-le word done in
+      sym so_far.4
+      ∙ ap (pieces (styles n) (part word from i)) none_left
+      ∙ sym (append-nil (wrap (styles n) (part word from i)))
+      ∙ ap (λ it. wrap (styles n) (part word from i) ++ from_here it) (sym none_left)
+
+-- ---- One word
+
+pub starts : (word : List ℕ) → eqb (length word) 0 ≡ false → from_here word ≡ quoted word
+starts [] clash = absurd (cc only clash)
+starts (c ∷ rest) _ = refl
+
+pub piece_added : (word old text new : List ℕ) (from to n : ℕ) (piece : List ℕ) → EndsPiece word from to n
+    → piece ≡ drop from (take to word)
+    → new ≡ text ++ wrap (styles n) piece
+    → text ++ from_here (drop from word) ≡ old ++ quoted word
+    → new ++ from_here (drop to word) ≡ old ++ quoted word
+piece_added word old text new from to n piece ends is is_new so_far =
+    let same : piece ≡ part word from to = is ∙ drop-take from to word in
+      (λ j. (is_new ∙ ap (λ it. text ++ wrap (styles n) it) same) j ++ from_here (drop to word))
+      ∙ append_assoc text (wrap (styles n) (part word from to)) (from_here (drop to word))
+      ∙ ap (λ it. text ++ it) (sym ends)
+      ∙ so_far
+
+pub all_added : (word text old : List ℕ) (i : ℕ) → length word ≤ i
+    → text ++ from_here (drop i word) ≡ old ++ quoted word
+    → text ≡ old ++ quoted word
+all_added word text old i done so_far =
+    sym (append-nil text) ∙ ap (λ it. text ++ from_here it) (sym (drop_of_length-le word done)) ∙ so_far
+
+-- ---- Whole words
+
+pub bare_run : (word : List ℕ) → all_bare word ≡ eqb (run needs_quotes word) (length word)
+bare_run [] = refl
+bare_run (c ∷ rest) = go (is_bare c) (bare_run rest)
+  where
+    go : (b : Bool) → all_bare rest ≡ eqb (run needs_quotes rest) (length rest)
+        → (b && all_bare rest) ≡ eqb (cond (not b) 0 (suc (run needs_quotes rest))) (suc (length rest))
+    go true is = is ∙ (let it : eqb (run needs_quotes rest) (length rest)
+        ≡ eqb (suc (run needs_quotes rest)) (suc (length rest)) = grind in it)
+    go false _ = grind
+
+pub nul_run : (word : List ℕ) → has_nul word ≡ not (eqb (run (λ c. eqb c 0) word) (length word))
+nul_run [] = refl
+nul_run (c ∷ rest) = go (eqb c 0) (nul_run rest)
+  where
+    go : (b : Bool) → has_nul rest ≡ not (eqb (run (λ c. eqb c 0) rest) (length rest))
+        → (b || has_nul rest) ≡ not (eqb (cond b 0 (suc (run (λ c. eqb c 0) rest))) (suc (length rest)))
+    go true _ = grind
+    go false is = is ∙ (let it : not (eqb (run (λ c. eqb c 0) rest) (length rest))
+        ≡ not (eqb (suc (run (λ c. eqb c 0) rest)) (suc (length rest))) = grind in it)
+
+pub bare_no_nul : (word : List ℕ) → all_bare word ≡ true → has_nul word ≡ false
+bare_no_nul [] _ = refl
+bare_no_nul (c ∷ rest) is =
+    let here : is_bare c ≡ true = grind_qf only is in
+    let others : all_bare rest ≡ true = grind_qf only is in
+    let no : eqb c 0 ≡ false = grind only here in
+    let later = bare_no_nul rest others in
+      (λ j. no j || later j)
+
+pub bare_quoted : (word : List ℕ) → all_bare word ≡ true → eqb (length word) 0 ≡ false → quoted word ≡ word
+bare_quoted [] _ clash = absurd (cc only clash)
+bare_quoted (c ∷ rest) is _ =
+    let here : is_bare c ≡ true = grind_qf only is in
+    let others : all_bare rest ≡ true = grind_qf only is in
+      go (allowed_first c) [ c ] rest (grind_qf only here) others
+  where
+    go : (s : Styles) (piece rest : List ℕ) → s.bare ≡ true → all_bare rest ≡ true
+        → pieces s piece rest ≡ piece ++ rest
+    go s piece [] bare _ =
+        ap (λ b. cond b piece (cond s.single ([ 39 ] ++ piece ++ [ 39 ]) ([ 34 ] ++ escape_all piece ++ [ 34 ]))) bare
+        ∙ sym (append-nil piece)
+    go s piece (d ∷ rest) bare is =
+        let here : is_bare d ≡ true = grind_qf only is in
+        let others : all_bare rest ≡ true = grind_qf only is in
+        let next : Styles = both s (allowed d) in
+        let still : next.bare ≡ true = (λ j. bare j && here j) in
+        let any : has_any next ≡ true = ap (λ b. b || next.single || next.double) still in
+          ap (λ b. cond b (pieces next (piece ++ [ d ]) rest) (wrap s piece ++ pieces (allowed_first d) [ d ] rest)) any
+          ∙ go next (piece ++ [ d ]) rest still others
+          ∙ append_assoc piece [ d ] rest
+
+-- ---- Several words
+
+abbrev pub is_none : List (RefValue (List ℕ)) → Bool
+is_none [] = true
+is_none (_ ∷ _) = false
+
+-- The items so far are fine, and their text is written.
+abbrev pub Joined {ℓ} : {S : Type 0} → Steps {ℓ} S (RefValue (List ℕ)) → (allow_nul : Bool) (first : S)
+    (text : List ℕ) (is_first : Bool) (now : S) → Type ℓ
+Joined gives allow_nul first text is_first now =
+    (items : List (RefValue (List ℕ)))
+    × Yields gives first items now
+    × AreFine allow_nul (texts items)
+    × (text ≡ joined (texts items))
+    × (is_first ≡ is_none items)
+
+joined-more : (items : List (RefValue (List ℕ))) (item : RefValue (List ℕ))
+    → joined (texts (items ++ [ item ]))
+      ≡ joined (texts items) ++ (cond (is_none items) [] [ 32 ] ++ quoted item.now)
+joined-more [] item = refl
+joined-more (one ∷ []) item = refl
+joined-more (one ∷ other ∷ items) item =
+    ap (λ it. quoted one.now ++ 32 ∷ it) (joined-more (other ∷ items) item)
+    ∙ sym (append_assoc (quoted one.now) (32 ∷ joined (texts (other ∷ items))) ([ 32 ] ++ quoted item.now))
+
+fine_more : (allow_nul : Bool) (items : List (RefValue (List ℕ))) (item : RefValue (List ℕ))
+    → AreFine allow_nul (texts items)
+    → is_fine allow_nul item.now ≡ true
+    → AreFine allow_nul (texts (items ++ [ item ]))
+fine_more _ [] _ _ here = (here, tt)
+fine_more allow_nul (_ ∷ items) item (one, others) here = (one, fine_more allow_nul items item others here)
+
+none_after : (items : List (RefValue (List ℕ))) (item : RefValue (List ℕ)) → false ≡ is_none (items ++ [ item ])
+none_after [] _ = refl
+none_after (_ ∷ _) _ = refl
+
+mod _ {ℓ} {S : Type 0} (gives : Steps {ℓ} S (RefValue (List ℕ))) (allow_nul : Bool) (first : S) where
+  pub none_joined : Joined gives allow_nul first [] true first
+  none_joined = ([], record { lower = refl }, tt, refl, refl)
+
+  pub joined_more : (text new : List ℕ) (is_first : Bool) (now after : S) (item : RefValue (List ℕ))
+      → Joined gives allow_nul first text is_first now
+      → gives now (some item) after
+      → is_fine allow_nul item.now ≡ true
+      → new ≡ text ++ (cond is_first [] [ 32 ] ++ quoted item.now)
+      → Joined gives allow_nul first new false after
+  joined_more text new is_first now after item (items, gave, fine, is, is_start) step here is_new =
+      (items ++ [ item ],
+        yields_one_more gives first items gave step,
+        fine_more allow_nul items item fine here,
+        is_new ∙ (λ j. is j ++ (cond (is_start j) [] [ 32 ] ++ quoted item.now)) ∙ sym (joined-more items item),
+        none_after items item)
+
+-- An iterator that ends still does.
+abbrev pub StaysFinite {ℓ} : {S A : Type 0} {gives : Steps {ℓ} S A} → Remaining gives → (first now : S) → Type 0
+StaysFinite remaining first now = IsFinite remaining first → IsFinite remaining now
+
+pub finite_after {ℓ} : {S A : Type 0} {gives : Steps {ℓ} S A} (remaining : Remaining gives) (first now after : S)
+    (item : A)
+    → gives now (some item) after
+    → StaysFinite remaining first now
+    → StaysFinite remaining first after
+finite_after remaining first now after item step so_far starts =
+    let before = so_far starts in omega only (remaining.shrinks now item after step before, before)
+
+-- ---- UTF-8
+
+pub next_utf8 : (text word : List ℕ) (is_first : Bool) → IsUtf8 text → IsUtf8 word
+    → IsUtf8 (text ++ (cond is_first [] [ 32 ] ++ quoted word))
+next_utf8 text word true before here = utf8_append before (quoted-utf8 word here)
+next_utf8 text word false before here =
+    utf8_append before (utf8_append (utf8_of_ascii [ 32 ] (λ i c below is. small i c is)) (quoted-utf8 word here))
+  where
+    small : (i c : ℕ) → get_elem? [ 32 ] i ≡ some c → c < 128
+    small zero c is = let same : 32 ≡ c = cc only is in omega only same
+    small (suc i) c is = absurd (cc only is)

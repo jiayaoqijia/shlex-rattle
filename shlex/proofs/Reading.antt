@@ -1,0 +1,291 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps that find the next word.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next
+from Rattle.shlex.crate.proofs.Runs use cut_out, run-same, run-stops
+from Rattle.shlex.specs use
+    Counted, Each, Found, IsWord, Moves, Reading, State, View, between, broken, double, found, in_double, is_blank,
+    is_either, is_meaning, newlines, nothing, one_word, or_later, plain, put_first, read, run, single, split, start,
+    StartsWord, words_or_none
+from Rattle.shlex.specs.Splitting use unquoted
+from Rattle.shlex.specs.Laws.Splitting use begins, double_run, no_more, one_more, plain_run, single_run
+from native.Bool use eqb
+from native.List use
+    drop, drop-drop, drop_of_length-le, get_elem?, length, length-drop, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A run of bytes, in the text from `i` on
+
+mod _ (stops : ℕ → Bool) (text : List ℕ) (i stop : ℕ) (is_stop : stop ≡ i + run stops (drop i text)) where
+  -- The run and what comes after it
+  pub parted : (piece : List ℕ) → piece ≡ drop i (take stop text)
+      → (drop i text ≡ piece ++ drop stop text) × Each (λ c. stops c ≡ false) piece
+  parted piece is =
+      let n : ℕ = run stops (drop i text) in
+      let is_run : piece ≡ take n (drop i text) = cut_out text piece i stop n is is_stop in
+        (sym (take-append-drop n (drop i text))
+        ∙ (λ j. sym is_run j ++ (drop-drop n i text ∙ ap (λ n. drop n text) (sym is_stop)) j),
+        subst (Each (λ c. stops c ≡ false)) (sym is_run) (run-same stops (drop i text)))
+
+  -- The byte that ends it
+  pub ended_by : (c : ℕ) → i ≤ length text → get_elem? text stop ≡ some c → stops c ≡ true
+  ended_by c fits at =
+      let it = run-stops stops text i stop is_stop fits (at_bound text stop at) in
+      let same : it.0 ≡ c = grind only (it.1, at) in
+        ap stops (sym same) ∙ it.2
+
+-- At the end of a text nothing is left.
+pub at_the_end : (text : List ℕ) (i : ℕ) → i ≡ length text → drop i text ≡ []
+at_the_end text i is = drop_of_length-le text (let it : length text ≤ i = omega only is in it)
+
+pub one_left : (text : List ℕ) (i next c : ℕ) → get_elem? text i ≡ some c → next ≡ i + 1
+    → drop i text ≡ c ∷ drop next text
+one_left text i next c at is_next = drop_next text i at ∙ ap (λ n. c ∷ drop n text) (sym is_next)
+
+-- ---- Before a word
+
+pub blank_passes : (text : List ℕ) (i next c : ℕ) → get_elem? text i ≡ some c → next ≡ i + 1 → is_blank c ≡ true
+    → found between text ≡ found between (drop i text)
+    → found between text ≡ found between (drop next text)
+blank_passes text i next c at is_next blank so_far =
+    so_far ∙ ap (found between) (one_left text i next c at is_next)
+    ∙ ap (λ b. found (cond b between (cond (eqb c 35) State.comment (unquoted [] c))) (drop next text)) blank
+
+-- A comment goes on to the next newline.
+comment_run : (piece rest : List ℕ) → Each (λ c. eqb c 10 ≡ false) piece
+    → found State.comment (piece ++ rest) ≡ found State.comment rest
+comment_run [] rest _ = refl
+comment_run (c ∷ piece) rest (here, others) =
+    ap (λ b. found (cond b between State.comment) (piece ++ rest)) here ∙ comment_run piece rest others
+
+-- The newline that ends it might as well come after it.
+comment_ends : (rest : List ℕ) → ((c : ℕ) (later : List ℕ) → rest ≡ c ∷ later → c ≡ 10)
+    → found State.comment rest ≡ found between rest
+comment_ends [] _ = refl
+comment_ends (c ∷ later) newline = ap (λ c. found State.comment (c ∷ later)) (newline c later refl)
+    ∙ ap (λ c. found between (c ∷ later)) (sym (newline c later refl))
+
+pub comment_passes : (text : List ℕ) (i from next c : ℕ) → get_elem? text i ≡ some c → c ≡ 35 → from ≡ i + 1
+    → next ≡ from + run (λ c. eqb c 10) (drop from text)
+    → from ≤ length text
+    → found between text ≡ found between (drop i text)
+    → found between text ≡ found between (drop next text)
+comment_passes text i from next c at hash is_from is_next fits so_far =
+    let cut = parted (λ c. eqb c 10) text from next is_next (drop from (take next text)) refl in
+    so_far
+    ∙ ap (found between) (one_left text i from c at is_from)
+    ∙ ap (λ c. found between (c ∷ drop from text)) hash
+    ∙ ap (found State.comment) cut.0
+    ∙ comment_run (drop from (take next text)) (drop next text) cut.1
+    ∙ comment_ends (drop next text) (λ c later is.
+      let here : get_elem? text next ≡ some c = sym (at_drop text next) ∙ ap (λ it. get_elem? it 0) is in
+      let ends : eqb c 10 ≡ true = ended_by (λ c. eqb c 10) text from next is_next c fits here in grind only ends)
+
+pub word_here : (text : List ℕ) (i c : ℕ) → get_elem? text i ≡ some c → is_blank c ≡ false → eqb c 35 ≡ false
+    → StartsWord (drop i text)
+word_here text i c at no_blank no_hash = subst StartsWord (sym (drop_next text i at)) (no_blank, no_hash)
+
+-- ---- In a word
+
+-- `whole` is what is found from the start on. A run of bytes goes into the word.
+mod _ (whole : Found) (text old piece new : List ℕ) (i stop : ℕ) (is_piece : piece ≡ drop i (take stop text))
+    (is_new : new ≡ old ++ piece) where
+  pub plain_added : stop ≡ i + run is_meaning (drop i text) → whole ≡ found (plain old) (drop i text)
+      → whole ≡ found (plain new) (drop stop text)
+  plain_added is_stop so_far =
+      let cut = parted is_meaning text i stop is_stop piece is_piece in
+        so_far ∙ ap (found (plain old)) cut.0 ∙ plain_run old piece (drop stop text) cut.1
+        ∙ ap (λ it. found (plain it) (drop stop text)) (sym is_new)
+
+  pub single_added : stop ≡ i + run (λ c. eqb c 39) (drop i text) → whole ≡ found (single old) (drop i text)
+      → whole ≡ found (single new) (drop stop text)
+  single_added is_stop so_far =
+      let cut = parted (λ c. eqb c 39) text i stop is_stop piece is_piece in
+        so_far ∙ ap (found (single old)) cut.0 ∙ single_run old piece (drop stop text) cut.1
+        ∙ ap (λ it. found (single it) (drop stop text)) (sym is_new)
+
+  pub double_added : stop ≡ i + run (is_either 34 92) (drop i text) → whole ≡ found (double old) (drop i text)
+      → whole ≡ found (double new) (drop stop text)
+  double_added is_stop so_far =
+      let cut = parted (is_either 34 92) text i stop is_stop piece is_piece in
+        so_far ∙ ap (found (double old)) cut.0 ∙ double_run old piece (drop stop text) cut.1
+        ∙ ap (λ it. found (double it) (drop stop text)) (sym is_new)
+
+mod _ (whole : Found) (text one : List ℕ) (i : ℕ) where
+  -- The text ends here.
+  pub word_at_end : i ≡ length text → whole ≡ found (plain one) (drop i text) → whole ≡ one_word one (drop i text)
+  word_at_end is so_far =
+      let none_left = at_the_end text i is in
+        so_far ∙ ap (found (plain one)) none_left ∙ ap (one_word one) (sym none_left)
+
+  pub single_at_end : i ≡ length text → whole ≡ found (single one) (drop i text) → whole ≡ broken
+  single_at_end is so_far = so_far ∙ ap (found (single one)) (at_the_end text i is)
+
+  pub double_at_end : i ≡ length text → whole ≡ found (double one) (drop i text) → whole ≡ broken
+  double_at_end is so_far = so_far ∙ ap (found (double one)) (at_the_end text i is)
+
+  mod _ (next c : ℕ) (at : get_elem? text i ≡ some c) (is_next : next ≡ i + 1) where
+    as_byte : (state : State) (n : ℕ) → c ≡ n → whole ≡ found state (drop i text)
+        → whole ≡ found state (n ∷ drop next text)
+    as_byte state n is so_far =
+        so_far ∙ ap (found state) (one_left text i next c at is_next)
+        ∙ ap (λ c. found state (c ∷ drop next text)) is
+
+    pub single_opens : c ≡ 39 → whole ≡ found (plain one) (drop i text) → whole ≡ found (single one) (drop next text)
+    single_opens = as_byte (plain one) 39
+
+    pub double_opens : c ≡ 34 → whole ≡ found (plain one) (drop i text) → whole ≡ found (double one) (drop next text)
+    double_opens = as_byte (plain one) 34
+
+    pub single_closes : c ≡ 39 → whole ≡ found (single one) (drop i text) → whole ≡ found (plain one) (drop next text)
+    single_closes = as_byte (single one) 39
+
+    pub double_closes : c ≡ 34 → whole ≡ found (double one) (drop i text) → whole ≡ found (plain one) (drop next text)
+    double_closes = as_byte (double one) 34
+
+    pub blank_ends : is_blank c ≡ true → whole ≡ found (plain one) (drop i text) → whole ≡ one_word one (drop next text)
+    blank_ends blank so_far =
+        so_far ∙ ap (found (plain one)) (one_left text i next c at is_next)
+        ∙ (λ j. found_so (blank j))
+      where
+        found_so : Bool → Found
+        found_so b =
+            or_later (cond b (some one) none) (drop next text)
+              (found (cond b between (unquoted one c)) (drop next text))
+
+    -- A backslash is the last byte.
+    pub plain_escape_at_end : c ≡ 92 → next ≡ length text → whole ≡ found (plain one) (drop i text) → whole ≡ broken
+    plain_escape_at_end is last so_far =
+        as_byte (plain one) 92 is so_far ∙ ap (found (State.escaped one)) (at_the_end text next last)
+
+    pub double_escape_at_end : c ≡ 92 → next ≡ length text → whole ≡ found (double one) (drop i text)
+        → whole ≡ broken
+    double_escape_at_end is last so_far =
+        as_byte (double one) 92 is so_far ∙ ap (found (State.double_escaped one)) (at_the_end text next last)
+
+    mod _ (after d : ℕ) (at_d : get_elem? text next ≡ some d) (is_after : after ≡ next + 1) where
+      pub plain_escape : c ≡ 92 → whole ≡ found (plain one) (drop i text)
+          → whole ≡ found (plain (cond (eqb d 10) one (one ++ [ d ]))) (drop after text)
+      plain_escape is so_far =
+          as_byte (plain one) 92 is so_far
+          ∙ ap (found (State.escaped one)) (one_left text next after d at_d is_after)
+
+      pub double_escape : c ≡ 92 → whole ≡ found (double one) (drop i text)
+          → whole ≡ found (double (one ++ in_double d)) (drop after text)
+      double_escape is so_far =
+          as_byte (double one) 92 is so_far
+          ∙ ap (found (State.double_escaped one)) (one_left text next after d at_d is_after)
+
+-- A byte that has a meaning, and is no quote and no backslash
+pub is_a_blank : (c : ℕ) → is_meaning c ≡ true → ¬ (c ≡ 39) → ¬ (c ≡ 34) → ¬ (c ≡ 92) → is_blank c ≡ true
+is_a_blank c means one two three = grind only (means, one, two, three)
+
+-- ---- Newlines
+
+pub newlines-append : (front back : List ℕ) → newlines (front ++ back) ≡ newlines front + newlines back
+newlines-append [] back = omega
+newlines-append (c ∷ front) back = go (eqb c 10) (newlines-append front back)
+  where
+    go : (b : Bool) → newlines (front ++ back) ≡ newlines front + newlines back
+        → cond b (suc (newlines (front ++ back))) (newlines (front ++ back))
+          ≡ cond b (suc (newlines front)) (newlines front) + newlines back
+    go true is = omega only is
+    go false is = is
+
+none_there : (piece : List ℕ) → Each (λ c. eqb c 10 ≡ false) piece → newlines piece ≡ 0
+none_there [] _ = refl
+none_there (c ∷ piece) (here, others) =
+    ap (λ b. cond b (suc (newlines piece)) (newlines piece)) here ∙ none_there piece others
+
+pub newlines_after_run : (text : List ℕ) (i stop : ℕ) → stop ≡ i + run (λ c. eqb c 10) (drop i text)
+    → newlines (drop i text) ≡ newlines (drop stop text)
+newlines_after_run text i stop is_stop =
+    let piece : List ℕ = drop i (take stop text) in
+    let cut = parted (λ c. eqb c 10) text i stop is_stop piece refl in
+      ap newlines cut.0 ∙ newlines-append piece (drop stop text)
+      ∙ (let none = none_there piece cut.1 in omega only none)
+
+pub newline_here : (text : List ℕ) (i stop next c : ℕ) → stop ≡ i + run (λ c. eqb c 10) (drop i text)
+    → i ≤ length text
+    → get_elem? text stop ≡ some c
+    → next ≡ stop + 1
+    → newlines (drop stop text) ≡ suc (newlines (drop next text))
+newline_here text i stop next c is_stop fits at is_next =
+    ap newlines (one_left text stop next c at is_next)
+    ∙ ap (λ b. cond b (suc (newlines (drop next text))) (newlines (drop next text)))
+        (ended_by (λ c. eqb c 10) text i stop is_stop c fits at)
+
+-- ---- All words
+
+-- What `split` has so far
+abbrev pub Left : (text : List ℕ) (words : List (List ℕ)) (shl : View) → Type 0
+Left text words shl =
+    (read between text
+      ≡ record {
+        words = words ++ (read between shl.rest).words;
+        is_broken = (read between shl.rest).is_broken;
+      })
+    × (shl.had_error ≡ false)
+
+pub one_word_more : (text : List ℕ) (words words' : List (List ℕ)) (one : List ℕ) (before after : View)
+    → Left text words before
+    → Moves (found between before.rest) before (some one) after
+    → words' ≡ words ++ [ one ]
+    → Left text words' after
+one_word_more text words words' one before after (is, fine) step is_words =
+    let more = one_more before after one step in
+      (is
+      ∙ (λ j. record { words = words ++ (more.0 j).words; is_broken = (more.0 j).is_broken })
+      ∙ (λ j. record {
+        words = (sym (append_assoc words [ one ] (read between after.rest).words)
+          ∙ ap (λ it. it ++ (read between after.rest).words) (sym is_words)) j;
+        is_broken = (read between after.rest).is_broken;
+      }),
+      more.1 ∙ fine)
+
+pub all_words : (text : List ℕ) (words : List (List ℕ)) (before after : View) → Left text words before
+    → Moves (found between before.rest) before none after
+    → split text ≡ cond after.had_error none (some words)
+all_words text words before after (is, fine) step =
+    let ended = no_more before after step in
+      ap words_or_none is
+      ∙ (λ j. cond (read between before.rest).is_broken none (some (words ++ (ended.0 j).words)))
+      ∙ ap (λ it. cond (read between before.rest).is_broken none (some it)) (append-nil words)
+      ∙ ap (λ b. cond b none (some words)) (sym (ended.1 ∙ ap (λ b. b || (read between before.rest).is_broken) fine))
+
+-- What a step of the iterator means for the text.
+pub moved : (before after : View) (one : List ℕ) → Moves (found between before.rest) before (some one) after
+    → found between before.rest ≡ one_word one after.rest
+moved before after one step = go (found between before.rest) step
+  where
+    go : (it : Found) → Moves it before (some one) after → it ≡ one_word one after.rest
+    go (one_word this rest) (got, left, _, _) =
+        let same : one ≡ this = cc only got in (λ j. one_word (sym same j) (sym left j))
+    go nothing (got, _, _, _) = absurd (cc only got)
+    go broken (got, _, _, _) = absurd (cc only got)
+
+-- ---- What a backslash does with the byte after it
+
+pub newline : (one : List ℕ) (d : ℕ) → d ≡ 10 → one ≡ cond (eqb d 10) one (one ++ [ d ])
+newline one d is = ap (λ d. cond (eqb d 10) one (one ++ [ d ])) (sym is)
+
+pub not_newline : (one : List ℕ) (d : ℕ) → ¬ (d ≡ 10) → one ++ [ d ] ≡ cond (eqb d 10) one (one ++ [ d ])
+not_newline one d differs =
+    let no : eqb d 10 ≡ false = grind only differs in ap (λ b. cond b one (one ++ [ d ])) (sym no)
+
+pub double_newline : (one : List ℕ) (d : ℕ) → d ≡ 10 → one ≡ one ++ in_double d
+double_newline one d is = sym (append-nil one) ∙ ap (λ d. one ++ in_double d) (sym is)
+
+pub double_known : (d : ℕ) → (d ≡ 36) ⊎ ((d ≡ 96) ⊎ ((d ≡ 34) ⊎ (d ≡ 92))) → [ d ] ≡ in_double d
+double_known d is = grind only is
+
+pub double_other : (d : ℕ) → ¬ (d ≡ 10) × (¬ (d ≡ 36) × (¬ (d ≡ 96) × (¬ (d ≡ 34) × (¬ (d ≡ 92) × Unit {0}))))
+    → [ 92, d ] ≡ in_double d
+double_other d (a, (b, (c, (e, (f, _))))) = grind only (a, b, c, e, f)

@@ -1,0 +1,146 @@
+-- Copyright 2026 The shlex-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The tables have what the definitions say. The proof checker tries every byte.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌/◌, ◌<◌, ◌^◌, ◌%◌
+from Rattle.shlex.specs use Styles, allowed, both, has_any, is_meaning, needs_quotes, styles
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+same-is : (a b : Bool) → same a b ≡ true → a ≡ b
+unfolding same
+same-is a b is = grind_qf
+
+every : ℕ → (ℕ → Bool) → Bool
+every zero _ = true
+every (suc n) test = cond (test n) (every n test) false
+
+every_is : (n : ℕ) (test : ℕ → Bool) (i : ℕ) → every n test ≡ true → i < n → test i ≡ true
+unfolding every
+every_is zero test i _ below = absurd omega
+every_is (suc n) test i fine below =
+    let here : test n ≡ true = grind_qf only fine in
+    let others : every n test ≡ true = grind_qf only fine in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+    elim cases [ inl is ↦ ap test is ∙ here | inr less ↦ every_is n test i others less ]
+
+is_there : (list : List ℕ) (i item : ℕ) → get_elem? list i ≡ some item → item ≡ get_or list i 0
+is_there [] i item at = absurd (cc only at)
+is_there (x ∷ list) zero item at = cc only at
+is_there (x ∷ list) (suc i) item at = is_there list i item at
+
+-- ---- Sets of bytes, a bit for each
+
+abbrev pub bits : List ℕ
+bits = [ 1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0 ]
+
+abbrev pub bare_rows : List ℕ
+bare_rows = [ 0xb8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0x54, 0x50, 0x74, 0x54, 0x74 ]
+
+abbrev pub meaning_rows : List ℕ
+meaning_rows = [ 4, 0, 4, 0, 0, 0, 0, 4, 0, 1, 1, 0, 0x20, 0, 0, 0 ]
+
+abbrev pub in_rows : (rows : List ℕ) → ℕ → ℕ
+in_rows rows x = bit_and (get_or rows (bit_and x 15) 0) (get_or bits (x / 2 ^ (4 % 8)) 0)
+
+bare_all : every 256 (λ x. same (eqb (in_rows bare_rows x) 0) (needs_quotes x)) ≡ true
+unfolding every same
+bare_all = refl
+
+pub bare_lane : (x : ℕ) → x < 256 → eqb (in_rows bare_rows x) 0 ≡ needs_quotes x
+bare_lane x small =
+    same-is (eqb (in_rows bare_rows x) 0) (needs_quotes x)
+      (every_is 256 (λ x. same (eqb (in_rows bare_rows x) 0) (needs_quotes x)) x bare_all small)
+
+meaning_all : every 256 (λ x. same (not (eqb (in_rows meaning_rows x) 0)) (is_meaning x)) ≡ true
+unfolding every same
+meaning_all = refl
+
+pub meaning_lane : (x : ℕ) → x < 256 → not (eqb (in_rows meaning_rows x) 0) ≡ is_meaning x
+meaning_lane x small =
+    same-is (not (eqb (in_rows meaning_rows x) 0)) (is_meaning x)
+      (every_is 256 (λ x. same (not (eqb (in_rows meaning_rows x) 0)) (is_meaning x)) x meaning_all small)
+
+-- One byte, through the same tables
+pub one_lane : (rows : List ℕ) (x row bit : ℕ) → get_elem? rows (bit_and x 15) ≡ some row
+    → get_elem? bits (x / 16) ≡ some bit
+    → bit_and row bit ≡ in_rows rows x
+one_lane rows x row bit is_row is_bit =
+    λ j. bit_and (is_there rows (bit_and x 15) row is_row j) (is_there bits (x / 16) bit is_bit j)
+
+-- ---- The styles of each byte
+
+abbrev pub table : List ℕ
+table = [
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+  6, 2, 6, 6, 2, 6, 6, 4, 6, 6, 6, 7, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6,
+  7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 4, 7, 0, 7,
+  2, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6,
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6
+]
+
+same_styles : Styles → Styles → Bool
+same_styles a b = same a.bare b.bare && (same a.single b.single && same a.double b.double)
+
+same_styles-is : (a b : Styles) → same_styles a b ≡ true → a ≡ b
+unfolding same_styles
+same_styles-is a b is =
+    let rest : (same a.single b.single && same a.double b.double) ≡ true = grind_qf only is in
+    let one = same-is a.bare b.bare (grind_qf only is) in
+    let two = same-is a.single b.single (grind_qf only rest) in
+    let three = same-is a.double b.double (grind_qf only rest) in
+      λ j. record { bare = one j; single = two j; double = three j }
+
+entries : every 256 (λ c. ltb (get_or table c 0) 8 && same_styles (styles (get_or table c 0)) (allowed c)) ≡ true
+unfolding every same same_styles
+entries = refl
+
+pub entry_is : (c n : ℕ) → c < 256 → get_elem? table c ≡ some n → (n < 8) × (styles n ≡ allowed c)
+entry_is c n small at =
+    let is : n ≡ get_or table c 0 = is_there table c n at in
+    let fine : (ltb (get_or table c 0) 8 && same_styles (styles (get_or table c 0)) (allowed c)) ≡ true =
+      every_is 256 (λ c. ltb (get_or table c 0) 8 && same_styles (styles (get_or table c 0)) (allowed c)) c entries small in
+    let low : ltb (get_or table c 0) 8 ≡ true = grind_qf only fine in
+    let as_said : same_styles (styles (get_or table c 0)) (allowed c) ≡ true = grind_qf only fine in
+      (grind only (is, low),
+      ap styles is ∙ same_styles-is (styles (get_or table c 0)) (allowed c) as_said)
+
+-- What `&` does to styles, for all numbers below 8
+pairs : every 8 (λ a. every 8 (λ b.
+      ltb (bit_and a b) 8 && (same_styles (styles (bit_and a b)) (both (styles a) (styles b))
+        && same (has_any (styles a)) (not (eqb a 0)))))
+    ≡ true
+unfolding every same same_styles
+pairs = refl
+
+pub both_is : (a b : ℕ) → a < 8 → b < 8
+    → (bit_and a b < 8) × (styles (bit_and a b) ≡ both (styles a) (styles b)) × (has_any (styles a) ≡ not (eqb a 0))
+both_is a b small_a small_b =
+    let fine =
+      every_is 8
+        (λ b. ltb (bit_and a b) 8 && (same_styles (styles (bit_and a b)) (both (styles a) (styles b))
+          && same (has_any (styles a)) (not (eqb a 0))))
+        b
+        (every_is 8 (λ a. every 8 (λ b.
+            ltb (bit_and a b) 8 && (same_styles (styles (bit_and a b)) (both (styles a) (styles b))
+              && same (has_any (styles a)) (not (eqb a 0)))))
+          a pairs small_a)
+        small_b in
+    let low : ltb (bit_and a b) 8 ≡ true = grind_qf only fine in
+    let as_said : same_styles (styles (bit_and a b)) (both (styles a) (styles b)) ≡ true = grind_qf only fine in
+    let any : same (has_any (styles a)) (not (eqb a 0)) ≡ true = grind_qf only fine in
+      (grind only low,
+      same_styles-is (styles (bit_and a b)) (both (styles a) (styles b)) as_said,
+      same-is (has_any (styles a)) (not (eqb a 0)) any)
